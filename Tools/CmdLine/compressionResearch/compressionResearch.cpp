@@ -240,6 +240,8 @@ static func_predictor prev2D_forward;
 static func_predictor prev2D_reverse;
 static func_predictor next2D_forward;
 static func_predictor next2D_reverse;
+static func_predictor prevUp_forward;
+static func_predictor prevUp_reverse;
 static func_predictor min_forward;
 static func_predictor min_reverse;
 static func_predictor max_forward;
@@ -450,11 +452,11 @@ std::vector<predictor_desc> predictorList =
  { "PowerEstSplit", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<powerest_forward>, unsplitwrap<powerest_reverse> },
  { "PowerEstSplitChan", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<powerest_forward>, unsplitwrap<powerest_reverse> },
  
-#if 0
  { "Previous2D", PREDICTOR_TYPE_2D, FLAG_NONE, prev2D_forward, prev2D_reverse },
  { "Next2D", PREDICTOR_TYPE_2D, FLAG_NONE, next2D_forward, next2D_reverse },
  { "Up", PREDICTOR_TYPE_2D, FLAG_NONE, up_forward, up_reverse },
  { "Down", PREDICTOR_TYPE_2D, FLAG_NONE, down_forward, down_reverse },
+ { "PreviousUp", PREDICTOR_TYPE_2D, FLAG_NONE, prevUp_forward, prevUp_reverse },
  { "Min", PREDICTOR_TYPE_2D, FLAG_NONE, min_forward, min_reverse },
  { "Max", PREDICTOR_TYPE_2D, FLAG_NONE, max_forward, max_reverse },
  { "AvgUpLeft", PREDICTOR_TYPE_2D, FLAG_NONE, avgUpLeft_forward, avgUpLeft_reverse },
@@ -476,6 +478,8 @@ std::vector<predictor_desc> predictorList =
  { "UpSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<up_forward>, unsplitchannelswrap<up_reverse> },
  { "DownSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<down_forward>, unsplitwrap<down_reverse> },
  { "DownSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<down_forward>, unsplitchannelswrap<down_reverse> },
+ { "PrevUpSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<prevUp_forward>, unsplitwrap<prevUp_reverse> },
+ { "PrevUpSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<prevUp_forward>, unsplitchannelswrap<prevUp_reverse> },
  { "MinSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<min_forward>, unsplitwrap<min_reverse> },
  { "MinSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<min_forward>, unsplitchannelswrap<min_reverse> },
  { "MaxSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<max_forward>, unsplitwrap<max_reverse> },
@@ -519,7 +523,6 @@ std::vector<predictor_desc> predictorList =
  { "Max3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<max3D_forward>, unsplitchannelswrap<max3D_reverse> },
  { "Median3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<median3D_forward>, unsplitwrap<median3D_reverse> },
  { "Median3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<median3D_forward>, unsplitchannelswrap<median3D_reverse> },
-#endif
 
 };
 
@@ -531,6 +534,8 @@ static func_text_predictor null_forward;
 static func_text_predictor null_reverse;
 static func_text_predictor prev_forward;
 static func_text_predictor prev_reverse;
+static func_text_predictor offset_forward;
+static func_text_predictor offset_reverse;
 static func_text_predictor bytesplitPrev_forward;
 static func_text_predictor bytesplitPrev_reverse;
 
@@ -577,10 +582,12 @@ std::vector<text_predictor_desc> text_predictorList =
 {
  { "None", null_forward, null_reverse },
  { "Previous", prev_forward, prev_reverse },  // probably useless
+ { "Offset", offset_forward, offset_reverse },  // probably useless
 
  { "ByteSplit", splittextwrap<null_forward>, unsplittextwrap<null_reverse> },
  { "PrevSplit", splittextwrap<prev_forward>, unsplittextwrap<prev_reverse> },
  { "SplitPrev", bytesplitPrev_forward, bytesplitPrev_reverse },
+ { "OffsetSplit", splittextwrap<offset_forward>, unsplittextwrap<offset_reverse> },
 
 };
 
@@ -1198,6 +1205,15 @@ void prev_forward_inplace( T *input, size_t count )
 
 /******************************************************************************/
 
+template<typename T>
+void prev_forward_inplace( T *input, size_t count, int colStep )
+{
+  for (size_t x = count-1; x > 0; --x)
+    input[colStep*x] -= input[colStep*(x-1)];   // overflow/underflow is intentional
+}
+
+/******************************************************************************/
+
 static
 void prev_reverse( const uint8_t *input, uint8_t *output, int bitDepth, size_t count )
 {
@@ -1223,6 +1239,15 @@ void prev_reverse_inplace( T *input, size_t count )
 {
   for (size_t x = 1; x < count; ++x)
     input[x] += input[x-1];   // overflow/underflow is intentional
+}
+
+/******************************************************************************/
+
+template<typename T>
+void prev_reverse_inplace( T *input, size_t count, int colStep )
+{
+  for (size_t x = 1; x < count; ++x)
+    input[colStep*x] += input[colStep*(x-1)];   // overflow/underflow is intentional
 }
 
 /******************************************************************************/
@@ -1490,6 +1515,24 @@ void prev_reverse2( const uint8_t *input, uint8_t *output, int bitDepth, int cha
     prev_reverse_inplace(output16+1,size1-1);
     prev_reverse_inplace(output16,size1);
   }
+}
+
+/******************************************************************************/
+
+template<typename T>
+void next_forward_inplace( T *input, size_t count, int colStep )
+{
+  for (size_t x = 0; x < (count-1); ++x)
+    input[colStep*x] -= input[colStep*(x+1)];   // overflow/underflow is intentional
+}
+
+/******************************************************************************/
+
+template<typename T>
+void next_reverse_inplace( T *input, size_t count, int colStep )
+{
+  for (size_t x = count-1; x > 0; --x)
+    input[colStep*(x-1)] += input[colStep*x];   // overflow/underflow is intentional
 }
 
 /******************************************************************************/
@@ -2150,6 +2193,115 @@ void prev2D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int ch
         }
       }  // end x loop
     }   // end y loop
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevUp_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t /*size3*/,
+                size_t colStep, size_t rowStep, size_t /*planeStep*/ )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*channels);
+      
+    // run previous
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_forward_inplace(outY+c,size1,int(colStep));
+      }
+    } // end y
+    
+    // run Up
+    for (size_t x = 0; x < size1; ++x) {
+      uint8_t *outY = output + x*colStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_forward_inplace(outY+c,size2,int(rowStep));
+      }
+    } // end x
+
+  } // end 8 bit
+
+
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+    
+    // run previous
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_forward_inplace(outY+c,size1,int(colStep));
+      }
+    } // end y
+    
+    // run Up
+    for (size_t x = 0; x < size1; ++x) {
+      uint16_t *outY = output16 + x*colStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_forward_inplace(outY+c,size2,int(rowStep));
+      }
+    } // end x
+    
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevUp_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t /*size3*/,
+                size_t colStep, size_t rowStep, size_t /*planeStep*/ )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*channels);
+    
+    // run Up
+    for (size_t x = 0; x < size1; ++x) {
+      uint8_t *outY = output + x*colStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_reverse_inplace(outY+c,size2,int(rowStep));
+      }
+    } // end x
+      
+    // run previous
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_reverse_inplace(outY+c,size1,int(colStep));
+      }
+    } // end Y
+    
+  } // end 8 bit
+
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+    
+    // run Up
+    for (size_t x = 0; x < size1; ++x) {
+      uint16_t *outY = output16 + x*colStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_reverse_inplace(outY+c,size2,int(rowStep));
+      }
+    } // end x
+    
+    // run previous
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (int c = 0; c < channels; ++c) {
+        prev_reverse_inplace(outY+c,size1,int(colStep));
+      }
+    } // end Y
+    
   } // end 16 bit
 
 }
@@ -5546,7 +5698,6 @@ void linearSub_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int
 
 // Simple end point interpolation with power function estimation
 // use 3 points to estimate power function (start, middle, end)
-
   // pred = first + (last-first) * pow( fraction, N );
 // 127/128 should map to N=1
 // 55.5 should map to N=2.2
@@ -5577,14 +5728,14 @@ void powerest_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
       uint8_t last = input[(size1-1)*colStep+c];
       uint8_t first = input[c];
       uint8_t mid = input[middle*colStep+c];
-      float numerator = float(mid - first);
-      float denom = float(last - first);
+      float numerator = float(mid) - first;
+      float denom = float(last) - first;
       if (fabs(numerator) < epsilon || fabs(denom) < epsilon ) {
         size_t totalBytes = size1*colStep*2;
         memcpy( output, input, totalBytes );
         return;
       }
-      float powerEstimate = logf( numerator/denom ) / log(0.5);
+      float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
       if ( !std::isfinite(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
@@ -5612,10 +5763,7 @@ void powerest_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float fraction = x / float(size1-1);
       for (int c = 0; c < channels; ++c) {
         float power = powf( fraction, N[c] );
-        if (std::isnan(power)) {
-          printf("Bad power with %f, %f\n", fraction, N[c] );
-        }
-        uint8_t pred = (uint8_t) ( input[c] + (input[(size1-1)*colStep+c] - input[c]) * power );
+        uint8_t pred = (uint8_t) ( input[c] + (int(input[(size1-1)*colStep+c]) - input[c]) * power );
         out[c] = in[c] - pred;   // overflow/underflow is intentional
       }
     }
@@ -5629,14 +5777,14 @@ void powerest_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
       uint16_t last = input16[(size1-1)*colStep+c];
       uint16_t first = input16[c];
       uint16_t mid = input16[middle*colStep+c];
-      float numerator = float(mid - first);
-      float denom = float(last - first);
+      float numerator = float(mid) - first;
+      float denom = float(last) - first;
       if (fabs(numerator) < epsilon || fabs(denom) < epsilon ) {
         size_t totalBytes = size1*colStep*2;
         memcpy( output, input, totalBytes );
         return;
       }
-      float powerEstimate = logf( numerator/denom ) / log(0.5);
+      float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
       if ( !std::isfinite(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
@@ -5663,10 +5811,7 @@ void powerest_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float fraction = x / float(size1-1);
       for (int c = 0; c < channels; ++c) {
         float power = powf( fraction, N[c] );
-        if (std::isnan(power)) {
-          printf("Bad power with %f, %f\n", fraction, N[c] );
-        }
-        uint16_t pred = (uint16_t) ( input16[c] + (input16[(size1-1)*colStep+c] - input16[c]) * power);
+        uint16_t pred = (uint16_t) ( input16[c] + (int(input16[(size1-1)*colStep+c]) - input16[c]) * power);
         output16[x*colStep+c] = input16[x*colStep+c] - pred;   // overflow/underflow is intentional
       }
     }
@@ -5698,14 +5843,14 @@ void powerest_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
       uint8_t last = input[(size1-1)*colStep+c];
       uint8_t first = input[c];
       uint8_t mid = input[middle*colStep+c];
-      float numerator = float(mid - first);
-      float denom = float(last - first);
+      float numerator = float(mid) - first;
+      float denom = float(last) - first;
       if (fabs(numerator) < epsilon || fabs(denom) < epsilon ) {
         size_t totalBytes = size1*colStep*2;
         memcpy( output, input, totalBytes );
         return;
       }
-      float powerEstimate = logf( numerator/denom ) / log(0.5);
+      float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
       if (std::isnan(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
@@ -5733,10 +5878,7 @@ void powerest_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float fraction = x / float(size1-1);
       for (int c = 0; c < channels; ++c) {
         float power = powf( fraction, N[c] );
-        if (std::isnan(power)) {
-          printf("Bad power with %f, %f\n", fraction, N[c] );
-        }
-        uint8_t pred = (uint8_t) ( input[c] + (input[(size1-1)*colStep+c] - input[c]) * power );
+        uint8_t pred = (uint8_t) ( input[c] + (int(input[(size1-1)*colStep+c]) - input[c]) * power );
         out[c] = in[c] + pred;   // overflow/underflow is intentional
       }
     }
@@ -5758,7 +5900,7 @@ void powerest_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
         memcpy( output, input, totalBytes );
         return;
       }
-      float powerEstimate = logf( numerator/denom ) / log(0.5);
+      float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
       if (std::isnan(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
@@ -5784,10 +5926,7 @@ void powerest_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float fraction = x / float(size1-1);
       for (int c = 0; c < channels; ++c) {
         float power = powf( fraction, N[c] );
-        if (std::isnan(power)) {
-          printf("Bad power with %f, %f\n", fraction, N[c] );
-        }
-        uint16_t pred = (uint16_t) ( input16[c] + (input16[(size1-1)*colStep+c] - input16[c]) * power );
+        uint16_t pred = (uint16_t) ( input16[c] + (int(input16[(size1-1)*colStep+c]) - input16[c]) * power );
         output16[x*colStep+c] = input16[x*colStep+c] + pred;   // overflow/underflow is intentional
       }
     }
@@ -6967,6 +7106,42 @@ void waveavg_2Dreverse( const uint8_t *input, uint8_t *output, int bitDepth, int
     uint8_t *outY = output + y*rowStep*bytes;
     waveavg_reverse(outY,outY,bitDepth,channels,size1,0,0,colStep,0,0);
   }   // end y loop for rows
+}
+
+/******************************************************************************/
+
+static
+void offset_forward( const uint8_t *input, uint8_t *output, int bitDepth, size_t count )
+{
+  if (bitDepth == 8) {
+    for (size_t x = 0; x < count; ++x)
+      output[x] = input[x] - 0x20;   // overflow/underflow is intentional
+  }
+
+  if (bitDepth == 16) {
+    uint16_t *input16 = (uint16_t*)input;
+    uint16_t *output16 = (uint16_t*)output;
+    for (size_t x = 0; x < count; ++x)
+      output16[x] = input16[x] - 0x20;   // overflow/underflow is intentional
+  }
+}
+
+/******************************************************************************/
+
+static
+void offset_reverse( const uint8_t *input, uint8_t *output, int bitDepth, size_t count )
+{
+  if (bitDepth == 8) {
+    for (size_t x = 0; x < count; ++x)
+      output[x] = input[x] + 0x20;   // overflow/underflow is intentional
+  }
+
+  if (bitDepth == 16) {
+    uint16_t *input16 = (uint16_t*)input;
+    uint16_t *output16 = (uint16_t*)output;
+    for (size_t x = 0; x < count; ++x)
+      output16[x] = input16[x] + 0x20;   // overflow/underflow is intentional
+  }
 }
 
 /******************************************************************************/
