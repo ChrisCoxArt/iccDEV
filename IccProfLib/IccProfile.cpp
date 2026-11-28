@@ -2583,9 +2583,11 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
   case icSigAToB2Tag:
     {
       switch(typeSig) {
+      // ICC.2 AToB0-2Tag do not list lut8Type or lut16Type; those are ICC.1
+      // types (#3065).
       case icSigLut8Type:
       case icSigLut16Type:
-        return true;
+        return m_Header.version < icVersionNumberV5;
 
       case icSigLutAtoBType:
         if (m_Header.version >= icVersionNumberV4)
@@ -2617,9 +2619,10 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
         return false;
 
       switch(typeSig) {
+        // ICC.2 AToB3Tag does not list lut8Type or lut16Type (#3065).
         case icSigLut8Type:
         case icSigLut16Type:
-          return true;
+          return false;
 
         case icSigLutAtoBType:
           if (m_Header.version >= icVersionNumberV4)
@@ -2655,9 +2658,21 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
   case icSigPreview2Tag:  
     {
       switch(typeSig) {
+      // ICC.2 BToA0-2Tag do not list lut8Type or lut16Type (#3065).  gamutTag
+      // and the preview tags are ICC.1 tags.
       case icSigLut8Type:
       case icSigLut16Type:
+        if (m_Header.version >= icVersionNumberV5 &&
+            (tagSig == icSigBToA0Tag || tagSig == icSigBToA1Tag ||
+             tagSig == icSigBToA2Tag))
+          return false;
         return true;
+
+      // ICC.1 preview0Tag (device to PCS to device) also permits lutAToBType;
+      // preview1Tag, preview2Tag and gamutTag do not (#3065).
+      case icSigLutAtoBType:
+        return tagSig == icSigPreview0Tag &&
+               m_Header.version >= icVersionNumberV4;
 
       case icSigLutBtoAType:
         if (m_Header.version >= icVersionNumberV4)
@@ -2689,9 +2704,10 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
         return false;
 
       switch(typeSig) {
+        // ICC.2 BToA3Tag does not list lut8Type or lut16Type (#3065).
         case icSigLut8Type:
         case icSigLut16Type:
-          return true;
+          return false;
 
         case icSigLutBtoAType:
           if (m_Header.version >= icVersionNumberV4)
@@ -2717,12 +2733,16 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
       }
     }
 
+  // ICC.1 defines DToB3Tag and BToD3Tag alongside DToB0-2 and BToD0-2; they
+  // used to share the v5-only row below (#3065).
   case icSigDToB0Tag:
   case icSigDToB1Tag:
   case icSigDToB2Tag:
+  case icSigDToB3Tag:
   case icSigBToD0Tag:
   case icSigBToD1Tag:
   case icSigBToD2Tag:
+  case icSigBToD3Tag:
     {
       if (m_Header.version < icVersionNumberV4_2)
         return false; 
@@ -2732,8 +2752,6 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
       return true;
     }
 
-  case icSigDToB3Tag:
-  case icSigBToD3Tag:
   case icSigAToM0Tag:
   case icSigMToA0Tag:
   case icSigMToB0Tag:
@@ -3073,6 +3091,17 @@ bool CIccProfile::IsTypeValid(icTagSignature tagSig, icTagTypeSignature typeSig,
       else
         return false;
     }
+
+  // Public tags with one permitted type.  Without a row they took the
+  // private-tag default and accepted any type (#3065).
+  case icSigMetaDataTag:
+    return typeSig == icSigDictType;
+
+  case icSigProfileSequceIdTag:
+    return typeSig == icSigProfileSequceIdType;
+
+  case icSigColorimetricIntentImageStateTag:
+    return typeSig == icSigSignatureType;
 
   //The Private Tag case
   default:
@@ -4160,7 +4189,7 @@ bool CIccProfile::getMediaWhiteXYZ(icFloatNumber *pXYZ)
 
 /**
  ****************************************************************************
- * Name: CIccProfile::calcNormIlluminantXYZ
+ * Name: CIccProfile::calcLumIlluminantXYZ
  * 
  * Purpose: Get the  XYZ Luminance coordinates (in cd/m^2 units) for the
  * illuminant and observer associated with profile connection.
@@ -4177,8 +4206,46 @@ bool CIccProfile::calcLumIlluminantXYZ(icFloatNumber *pXYZ, IIccProfileConnectio
   if (pCond) {
     icSpectralRange illuminantRange;
     const icFloatNumber *illuminant = pCond->getIlluminant(illuminantRange);
-    if (!illuminant)
+    if (!illuminant) {
+      // FALLBACK FOR AN OFF-SPEC INPUT (#3066). The viewing conditions name a
+      // custom illuminant but carry no spectral power distribution, which
+      // ICC.2:2023 does not provide for: "The illuminant is specified both by
+      // its illuminant type as well as its power distribution function"
+      // (spectralViewingConditionsType). No clause says what to compute here,
+      // so this is a robustness choice, not a spec requirement. The function
+      // used to return without writing pXYZ, and
+      // CIccCombinedConnectionConditions cached uninitialised values
+      // (MemorySanitizer).
+      //
+      // It reports what getLumIlluminantXYZ() reports for the same conditions:
+      // the tag's un-normalised illuminantXYZ. That route was chosen over the
+      // header PCS illuminant scaled by icDefaultLuminance because:
+      //  - ICC.2 A.1.10 takes luminance from "the CIE Y value of the illuminant
+      //    field of the spectralViewingConditions tag", and the 160 cd/m^2
+      //    default only "when such tags are not available". Here the tag is
+      //    present.
+      //  - The cached value then agrees with the uncached getter. When the
+      //    applied conditions are the profile's own, it also agrees with the
+      //    reflectance branch of CIccCombinedConnectionConditions, which reads
+      //    this field directly.
+      //  - A zero illuminant stays zero instead of being replaced by D50, the
+      //    contract #958 set (.github/ci/regression/pcc-zero-illuminant.cpp).
+      // The return value stays false: nothing was computed from spectral data.
+      //
+      // Known limits, left for the #3066 follow-up issue:
+      //  - Like the spectral computation below, this reads the profile's own
+      //    viewing conditions (getPccViewingConditions()) and ignores
+      //    pObservingPCC. When a different PCC is applied, its conditions do
+      //    not reach this fallback, though A.1.10 lets them override the
+      //    luminance.
+      //  - The no-observer case below still falls back to the header
+      //    illuminant times icDefaultLuminance, which is not the rule above.
+      //    It is a different off-spec input that already writes a defined
+      //    value. It is not part of this report, and changing it would change
+      //    the output for profiles that convert today, so it is left as it was.
+      getLumIlluminantXYZ(pXYZ);
       return false;
+    }
 
     CIccMatrixMath *obs = pCond->getObserverMatrix(illuminantRange);
 
@@ -4211,7 +4278,7 @@ bool CIccProfile::calcLumIlluminantXYZ(icFloatNumber *pXYZ, IIccProfileConnectio
 
 /**
 ****************************************************************************
-* Name: CIccProfile::calcLumIlluminantXYZ
+* Name: CIccProfile::calcNormIlluminantXYZ
 *
 * Purpose: Get the Normalized XYZ coordinates for the illuminant and observer
 *  associated with profile connection.
@@ -4225,8 +4292,31 @@ bool CIccProfile::calcNormIlluminantXYZ(icFloatNumber *pXYZ, IIccProfileConnecti
   if (pCond) {
     icSpectralRange illuminantRange;
     const icFloatNumber *illuminant = pCond->getIlluminant(illuminantRange);
-    if (!illuminant)
+    if (!illuminant) {
+      // FALLBACK FOR AN OFF-SPEC INPUT (#3066); see calcLumIlluminantXYZ() for
+      // the spec text and the full reasoning. A custom illuminant without a
+      // spectral power distribution is not provided for by ICC.2:2023, so this
+      // only makes the output defined: it used to be left unwritten and cached
+      // uninitialised.
+      //
+      // It reports what getNormIlluminantXYZ() reports for the same conditions:
+      // the tag's illuminantXYZ normalised to Y = 1, or zeros when its Y is
+      // zero. ICC.2 7.2.18 also makes the header PCS illuminant a carrier of
+      // this colorimetry ("as computed using the illuminant and observer
+      // values specified in the spectralViewingConditions tag"), and in a
+      // consistent profile the two agree. The tag's value is used so that the
+      // cached and uncached values agree when they don't (and the reflectance
+      // and non-reflectance paths too, when the applied conditions are the
+      // profile's own), and so that a zero illuminant is not replaced by D50
+      // (#958).
+      //
+      // The same known limits apply (see calcLumIlluminantXYZ()). The
+      // pObservingPCC argument is ignored. The no-observer case below still
+      // returns the header illuminant, D50 included when the tag's illuminant
+      // is zero. That is left as it was, outside this report.
+      getNormIlluminantXYZ(pXYZ);
       return false;
+    }
 
     CIccMatrixMath *obs = pCond->getObserverMatrix(illuminantRange);
 

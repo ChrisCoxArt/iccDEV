@@ -45,12 +45,9 @@ pr_workflow="$repo_root/.github/workflows/ci-pr-action.yml"
 mcp_workflow="$repo_root/.github/workflows/ci-mcp-server.yml"
 tool_workflow="$repo_root/.github/workflows/ci-iccdev-tool-tests.yml"
 pr_unix_workflow="$repo_root/.github/workflows/ci-pr-unix.yml"
-apple_workflow="$repo_root/.github/workflows/ci-apple-platform-smoke.yml"
 unix_workflow="$repo_root/.github/workflows/_build-test-unix.yml"
 windows_workflow="$repo_root/.github/workflows/_build-test-windows.yml"
 pr_windows_workflow="$repo_root/.github/workflows/ci-pr-win.yml"
-sanitizer_workflow="$repo_root/.github/workflows/ci-sanitizer-regression.yml"
-risk_workflow="$repo_root/.github/workflows/ci-risk-analysis-gate.yml"
 cfl_workflow="$repo_root/.github/workflows/ci-clusterfuzzlite.yml"
 ctest_file="$repo_root/Build/Cmake/Testing/CMakeLists.txt"
 
@@ -82,9 +79,7 @@ require_head_concurrency() {
 for workflow in "$tool_workflow" "$mcp_workflow" "$pr_windows_workflow"; do
   require_head_concurrency "$workflow" target_sha
 done
-for workflow in "$pr_unix_workflow" "$apple_workflow"; do
-  require_head_concurrency "$workflow" target-sha
-done
+require_head_concurrency "$pr_unix_workflow" target-sha
 # A PR event and trusted-master dispatch for the same PR/head may run together.
 # shellcheck disable=SC2016 # GitHub expression is literal workflow syntax.
 grep -Fq 'group: pr-unix-${{ github.event_name }}-' "$pr_unix_workflow"
@@ -110,7 +105,8 @@ if grep -Fq 'ci-pr-risk-security-analysis.yml' "$pr_workflow"; then
 fi
 
 grep -Fq 'default: sanitizers' "$tool_workflow"
-grep -Fq 'ctest_args+=(--label-exclude ci-infrastructure --label-exclude clusterfuzzlite)' "$tool_workflow"
+grep -Fq -- '--label-exclude ci-infrastructure' "$tool_workflow"
+grep -Fq -- '--label-exclude clusterfuzzlite' "$tool_workflow"
 if grep -Fq 'include_infrastructure_tests:' "$tool_workflow"; then
   echo "[FAIL] The tool lane must not expose infrastructure CTests" >&2
   exit 1
@@ -119,17 +115,22 @@ test "$(grep -Fc -- "--label-exclude 'slow|clusterfuzzlite'" "$unix_workflow")" 
 grep -Fq -- "--label-exclude 'known-red|clusterfuzzlite'" "$windows_workflow"
 test "$(grep -Fc -- '--label-exclude clusterfuzzlite' "$pr_windows_workflow")" -eq 1
 test "$(grep -Fc -- "'--label-exclude', 'clusterfuzzlite'" "$pr_windows_workflow")" -eq 2
-grep -q '^  pull_request:$' "$sanitizer_workflow"
-grep -Fq "      - '.github/ci/test-data/**'" "$sanitizer_workflow"
-grep -Fq "      - '.github/scripts/**'" "$sanitizer_workflow"
-grep -Fq 'uses: ./.github/workflows/ci-iccdev-tool-tests.yml' "$sanitizer_workflow"
-grep -Fq 'instrumentation: sanitizers' "$sanitizer_workflow"
-grep -Fq 'uses: ./.github/workflows/ci-pr-risk-security-analysis.yml' "$risk_workflow"
-if grep -q '^    paths:$' "$risk_workflow"; then
-  echo "[FAIL] required risk contexts must run for every PR" >&2
+if [[ -e "$repo_root/.github/workflows/ci-sanitizer-regression.yml" ]]; then
+  echo "[FAIL] Retired sanitizer wrapper still exists" >&2
   exit 1
 fi
-
+sanitizer_job="$(awk '
+  /^  sanitizer-regression:$/ { in_job=1; next }
+  in_job && /^  [[:alnum:]_-]+:$/ { exit }
+  in_job { print }
+' "$pr_workflow")"
+grep -Fq "run_debug_sanitizers == 'true'" <<< "$sanitizer_job"
+grep -Fq 'needs: [detect-src]' <<< "$sanitizer_job"
+grep -Fq 'uses: ./.github/workflows/ci-iccdev-tool-tests.yml' <<< "$sanitizer_job"
+grep -Fq 'tool_build_type: Debug' <<< "$sanitizer_job"
+grep -Fq 'instrumentation: sanitizers' <<< "$sanitizer_job"
+grep -Fq 'SANITIZER_RESULT:' "$pr_workflow"
+grep -Fq 'RUN_DEBUG_SANITIZERS:' "$pr_workflow"
 grep -q '^  schedule:$' "$cfl_workflow"
 grep -Fq 'default: smoke' "$cfl_workflow"
 if grep -q '^  push:$' "$cfl_workflow"; then
@@ -137,6 +138,6 @@ if grep -q '^  push:$' "$cfl_workflow"; then
   exit 1
 fi
 
-test "$(grep -c 'clusterfuzzlite.*ci-infrastructure' "$ctest_file")" -eq 2
+test "$(grep -c 'clusterfuzzlite.*ci-infrastructure' "$ctest_file")" -eq 1
 
 echo "[PASS] CI lane boundaries"

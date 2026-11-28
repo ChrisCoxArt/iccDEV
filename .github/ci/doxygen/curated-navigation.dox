@@ -56,6 +56,8 @@ The XML library converts profiles and their tags to and from XML. Link the
 for the source-level API. The \ref md_IccXML_2CmdLine_2IccToXml_2Readme
 "iccToXml" and \ref md_IccXML_2CmdLine_2IccFromXml_2Readme "iccFromXml"
 guides cover the command-line tools.
+
+- \subpage md_docs_2iccxml "IccXML library guide"
 */
 
 /**
@@ -143,6 +145,8 @@ configuration. Link the `IccConnect2` target. See \ref IccConnect.h
 /**
 \page curatedexamples Examples
 
+- \subpage md_examples_2hello-iccdev_2README "hello-iccdev"
+- \subpage md_examples_2c-validation-dlopen_2README "C validation runtime loading"
 - \subpage md_examples_2ios-apply-preview_2README "iOS apply preview"
 - \subpage md_examples_2ios-clut-editor_2README "iOS CLUT editor"
 - \subpage md_examples_2ios-benchapply_2README "iOS apply benchmark"
@@ -169,7 +173,6 @@ configuration. Link the `IccConnect2` target. See \ref IccConnect.h
 - \subpage md_docs_2documentation-maintenance "Documentation maintenance"
 - \subpage md_docs_2label-system "Maintainer label system"
 - \subpage md_docs_2label-inventory-audit "Label inventory audit"
-- \subpage upstream-pr-readiness "Upstream pull request readiness"
 */
 
 /**
@@ -190,12 +193,6 @@ configuration. Link the `IccConnect2` target. See \ref IccConnect.h
 \page curatedmaintainerreports Analysis and Issue Reports
 
 - \subpage md_docs_2avx2-clut-diagnostics "AVX2 CLUT diagnostics"
-- \subpage md_docs_2avx2-clut-linux-performance "Linux CLUT profiling report"
-- \subpage md_docs_2avx2-clut-windows-performance "Windows CLUT performance report"
-- \subpage md_docs_2analysis_2image-tool-tiff-qa-2026-11-01 "Image-tool and TIFF QA review"
-- \subpage md_docs_2issue-2686-coverage-envelope "Issue 2686 coverage envelope"
-- \subpage md_docs_2issue-2687-msan-runtime "Issue 2687 MSan runtime report"
-- \subpage md_docs_2issue-2688-colorant-table-pcs "Issue 2688 colorant table reproduction"
 - \subpage md_Tools_2CmdLine_2IccPawgReport_2registry_2COMPRESSION__PATHS "PAWG compression paths"
 - \subpage md_Tools_2CmdLine_2IccPawgReport_2registry_2GOVERNANCE__SUBMISSIONS "PAWG governance submissions"
 - \subpage md_Tools_2CmdLine_2IccPawgReport_2registry_2PERMISSIVENESS__DELTAS "PAWG signature validator deltas"

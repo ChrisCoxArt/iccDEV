@@ -16,6 +16,7 @@ allowed-tools:
 
 Use this skill when adding regression coverage or changing
 `ci-iccdev-tool-tests.yml`.
+Follow `../../../AGENTS.md` for scope and review limits.
 
 ## Required Inputs
 
@@ -44,9 +45,6 @@ Use this skill when adding regression coverage or changing
 8. If a GitHub Actions run URL is involved, download the full run log archive
    and audit all jobs, including green jobs, for hidden diagnostics.
 9. Run local script syntax checks and the focused regression before handoff.
-   If the regression is added inside `iccdev-tool-coverage-baseline.sh`, run the
-   direct script and the CTest wrapper because the CTest suite count should stay
-   unchanged.
 
 ## Validation
 
@@ -63,16 +61,6 @@ ICCDEV_TOOLS_DIR=$PWD/Build/Tools \
 ICCDEV_TESTING_DIR=$PWD/Testing \
 ICCDEV_TEST_OUTDIR=/tmp/iccdev-regression \
   .github/scripts/<new-regression>.sh
-```
-
-For edits to the existing tool coverage script:
-
-```bash
-ICCDEV_TOOLS_DIR=$PWD/build/Tools \
-ICCDEV_TESTING_DIR=$PWD/Testing \
-ICCDEV_TEST_OUTDIR=/tmp/iccdev-tool-output \
-  .github/scripts/iccdev-tool-coverage-baseline.sh --asan --quick
-ctest --test-dir build -R '^iccdev\.tool-coverage$' --output-on-failure
 ```
 
 For workflow and packaging changes:
@@ -99,14 +87,6 @@ If CMake or C++ changed, also run:
   suppressions.
 - Workflow changes follow `.github/instructions/workflow-governance.instructions.md`.
 - PR workflow helper trust boundaries follow `docs/workflow-security-trust-boundaries.md`.
-- Pull request review follows `docs/governance/UPSTREAM_PR_READINESS.md`:
-  request review only for a frozen head with current evidence, review the
-  complete PR and contract matrix rather than incremental slices, and stop
-  serial automated review when a re-review finds any new blocker.
-- The PR was checked against the repeat-review findings in
-  `docs/regression-workflow-governance.md`: scope split, script headers,
-  trigger parity, trusted-base helpers, exact SHA validation, input rejection,
-  timeout bounds, reproducible docs, and temporary-artifact cleanup.
 - Green workflow runs were checked for hidden log diagnostics, not only failed
   annotations.
 - Any duplicate install manifest, missing-file uninstall, vcpkg CRT, vcpkg root,

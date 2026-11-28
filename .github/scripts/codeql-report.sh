@@ -31,19 +31,42 @@ fi
 python3 - "$@" << 'PYTHON_SCRIPT'
 import json
 import sys
-import os
 from collections import defaultdict
 
 def parse_sarif(path):
     """Parse a SARIF file and return structured results."""
-    try:
-        with open(path) as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError) as e:
-        print("ERROR: Failed to parse %s: %s" % (path, e), file=sys.stderr)
-        return []
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict) or data.get("version") != "2.1.0":
+        raise ValueError("expected a SARIF 2.1.0 object")
+    runs = data.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise ValueError("expected a non-empty SARIF runs array")
     results = []
-    for run in data.get("runs", []):
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError("each SARIF run must be an object")
+        tool = run.get("tool")
+        driver = tool.get("driver") if isinstance(tool, dict) else None
+        if (
+            not isinstance(driver, dict)
+            or not isinstance(driver.get("name"), str)
+            or not driver["name"].strip()
+        ):
+            raise ValueError("each SARIF run must identify its tool driver")
+        invocations = run.get("invocations", [])
+        if not isinstance(invocations, list):
+            raise ValueError("SARIF invocations must be an array")
+        for invocation in invocations:
+            if not isinstance(invocation, dict):
+                raise ValueError("each SARIF invocation must be an object")
+            if "executionSuccessful" in invocation and not isinstance(invocation["executionSuccessful"], bool):
+                raise ValueError("SARIF invocation success must be a boolean")
+            if invocation.get("executionSuccessful") is False:
+                raise ValueError("SARIF records an unsuccessful analysis invocation")
+        run_results = run.get("results", [])
+        if not isinstance(run_results, list):
+            raise ValueError("SARIF results must be an array")
         # Build rule lookup
         rules = {}
         tool = run.get("tool", {}).get("driver", {})
@@ -54,7 +77,9 @@ def parse_sarif(path):
         for rule in tool.get("rules", []):
             rules[rule["id"]] = rule
 
-        for result in run.get("results", []):
+        for result in run_results:
+            if not isinstance(result, dict):
+                raise ValueError("each SARIF result must be an object")
             rule_id = result.get("ruleId", "unknown")
             level = result.get("level", "warning")
             msg = result.get("message", {}).get("text", "")
@@ -73,7 +98,13 @@ def parse_sarif(path):
             # Get rule metadata
             rule_meta = rules.get(rule_id, {})
             severity = rule_meta.get("properties", {}).get("problem.severity", level)
-            tags = rule_meta.get("properties", {}).get("tags", [])
+            properties = rule_meta.get("properties", {})
+            if not isinstance(properties, dict):
+                properties = {}
+            tags = properties.get("tags", [])
+            if not isinstance(tags, list):
+                tags = []
+            tags = [tag for tag in tags if isinstance(tag, str)]
             cwe_tags = [t for t in tags if t.startswith("external/cwe/")]
             cwe_str = ", ".join(t.replace("external/cwe/", "").upper() for t in cwe_tags)
 
@@ -87,6 +118,9 @@ def parse_sarif(path):
                 "line": line,
                 "cwe": cwe_str,
                 "tool": tool_name,
+                "sarif": path,
+                "tags": tags,
+                "security_severity": properties.get("security-severity", ""),
             })
     return results
 
@@ -100,10 +134,11 @@ def main():
     all_results = []
 
     for path in sarif_files:
-        if not os.path.isfile(path):
-            print("WARNING: {} not found, skipping".format(path), file=sys.stderr)
-            continue
-        results = parse_sarif(path)
+        try:
+            results = parse_sarif(path)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            print("ERROR: Failed to parse {}: {}".format(path, error), file=sys.stderr)
+            return 1
         all_results.extend(results)
 
     # Header
@@ -115,9 +150,17 @@ def main():
     print("Total findings: {}".format(len(all_results)))
     print()
 
+    by_sarif = defaultdict(int)
+    for result in all_results:
+        by_sarif[result["sarif"]] += 1
+    print("--- Findings by SARIF Input ---")
+    for path, count in sorted(by_sarif.items()):
+        print("  {:60s} {:>5d}".format(path, count))
+    print()
+
     if not all_results:
         print("[OK] No findings detected.")
-        return
+        return 0
 
     # Summary by severity
     by_level = defaultdict(int)
@@ -188,6 +231,35 @@ def main():
             print("  {:60s} {:>5d}".format(cwe, count))
         print()
 
+    # The standard suite reports many quality recommendations at warning level,
+    # and custom iccDEV security queries also use warning for medium-precision
+    # review findings. The previous report printed details only for error-level
+    # results, so a successful run with hundreds of warnings exposed no finding
+    # locations in its text artifact. Surface the security-tagged and custom
+    # subset explicitly while retaining the complete SARIF as the source of truth.
+    high_signal = [
+        r for r in all_results
+        if r["rule_id"].startswith("iccdev/")
+        or "security" in r["tags"]
+        or bool(r["security_severity"])
+    ]
+    if high_signal:
+        print("=" * 72)
+        print("SECURITY AND ICCDEV FINDINGS (review required)")
+        print("=" * 72)
+        print("Showing {} security-tagged or custom findings.".format(len(high_signal)))
+        for r in sorted(high_signal, key=lambda x: (x["rule_id"], x["file"], x["line"])):
+            print()
+            print("  Rule: {}".format(r["rule_id"]))
+            print("  Level: {}".format(r["level"]))
+            print("  Location: {}".format(r["location"] or "n/a"))
+            if r["cwe"]:
+                print("  CWE: {}".format(r["cwe"]))
+            if r["security_severity"]:
+                print("  Security severity: {}".format(r["security_severity"]))
+            print("  {}".format(r["message"][:400]))
+        print()
+
     # Detailed error-level findings
     errors = [r for r in all_results if r["level"] == "error"]
     if errors:
@@ -212,7 +284,8 @@ def main():
         by_level.get("note", 0),
     ))
     print("=" * 72)
+    return 0
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
 PYTHON_SCRIPT
