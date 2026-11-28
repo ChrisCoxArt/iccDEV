@@ -286,16 +286,17 @@ static func_predictor up3D_forward;
 static func_predictor up3D_reverse;
 static func_predictor down3D_forward;
 static func_predictor down3D_reverse;
+// x, y, z operations
 static func_predictor prevUpBelow_forward;
 static func_predictor prevUpBelow_reverse;
-
-// in progress
 static func_predictor prevUpAbove_forward;
 static func_predictor prevUpAbove_reverse;
 static func_predictor prevDownBelow_forward;
 static func_predictor prevDownBelow_reverse;
 static func_predictor prevDownAbove_forward;
 static func_predictor prevDownAbove_reverse;
+
+// in progress
 static func_predictor nextUpBelow_forward;
 static func_predictor nextUpBelow_reverse;
 static func_predictor nextUpAbove_forward;
@@ -540,6 +541,9 @@ std::vector<predictor_desc> predictorList =
  { "Up3D", PREDICTOR_TYPE_3D, FLAG_NONE, up3D_forward, up3D_reverse },
  { "Down3D", PREDICTOR_TYPE_3D, FLAG_NONE, down3D_forward, down3D_reverse },
  { "PrevUpBelow", PREDICTOR_TYPE_3D, FLAG_NONE, prevUpBelow_forward, prevUpBelow_reverse },
+ { "PrevUpAbove", PREDICTOR_TYPE_3D, FLAG_NONE, prevUpAbove_forward, prevUpAbove_reverse },
+ { "PrevDownBelow", PREDICTOR_TYPE_3D, FLAG_NONE, prevDownBelow_forward, prevDownBelow_reverse },
+ { "PrevDownAbove", PREDICTOR_TYPE_3D, FLAG_NONE, prevDownAbove_forward, prevDownAbove_reverse },
  { "Min3D", PREDICTOR_TYPE_3D, FLAG_NONE, min3D_forward, min3D_reverse },
  { "Max3D", PREDICTOR_TYPE_3D, FLAG_NONE, max3D_forward, max3D_reverse },
  { "Median3D", PREDICTOR_TYPE_3D, FLAG_NONE, median3D_forward, median3D_reverse },
@@ -555,6 +559,12 @@ std::vector<predictor_desc> predictorList =
  { "Down3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<down3D_forward>, unsplitchannelswrap<down3D_reverse> },
  { "PrevUpBelowSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<prevUpBelow_forward>, unsplitwrap<prevUpBelow_reverse> },
  { "PrevUpBelowSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<prevUpBelow_forward>, unsplitchannelswrap<prevUpBelow_reverse> },
+ { "PrevUpAboveSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<prevUpAbove_forward>, unsplitwrap<prevUpAbove_reverse> },
+ { "PrevUpAboveSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<prevUpAbove_forward>, unsplitchannelswrap<prevUpAbove_reverse> },
+ { "PrevDownBelowSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<prevDownBelow_forward>, unsplitwrap<prevDownBelow_reverse> },
+ { "PrevDownBelowSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<prevDownBelow_forward>, unsplitchannelswrap<prevDownBelow_reverse> },
+ { "PrevDownAboveSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<prevDownAbove_forward>, unsplitwrap<prevDownAbove_reverse> },
+ { "PrevDownAboveSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<prevDownAbove_forward>, unsplitchannelswrap<prevDownAbove_reverse> },
  { "Min3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<min3D_forward>, unsplitwrap<min3D_reverse> },
  { "Min3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<min3D_forward>, unsplitchannelswrap<min3D_reverse> },
  { "Max3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<max3D_forward>, unsplitwrap<max3D_reverse> },
@@ -4607,6 +4617,505 @@ void prevUpBelow_reverse( const uint8_t *input, uint8_t *output, int bitDepth, i
         uint16_t *outY = output16 + x*colStep;
         for (int c = 0; c < channels; ++c) {
           prev_reverse_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+      
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint16_t *outY = output16 + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+    } // end z
+
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevUpAbove_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels);
+
+  // could call prevUp_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint8_t *outY = output + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+      
+      // run Up
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outY = output + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+    }
+    
+    // run Below
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  } // end 8 bit
+  
+  
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+
+  // could call prevUp_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint16_t *outY = output16 + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+      
+      // run Up
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outY = output16 + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+    }
+    
+    // run Below
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevUpAbove_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels);
+
+    // run Above
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+  
+  // could call prevUp_reverse
+    for (size_t z = 0; z < size3; ++z) {
+      // run Up
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outY = output + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+      
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint8_t *outY = output + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+    } // end z
+
+  } // end 8 bit
+
+
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+    
+    // run Above
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  // could call prevUp_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run Up
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outY = output16 + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+      
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint16_t *outY = output16 + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+    } // end z
+
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevDownBelow_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels);
+
+  // could call prevDown_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint8_t *outY = output + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+      
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outY = output + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+    }
+    
+    // run Below
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  } // end 8 bit
+  
+  
+
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+
+  // could call prevDown_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint16_t *outY = output16 + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+      
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outY = output16 + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+    }
+    
+    // run Below
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevDownBelow_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels);
+
+    // run Below
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+  
+  // could call prevDown_reverse
+    for (size_t z = 0; z < size3; ++z) {
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outY = output + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+      
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint8_t *outY = output + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+    } // end z
+
+  } // end 8 bit
+
+
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+    
+    // run Below
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  // could call prevDown_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outY = output16 + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+      
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint16_t *outY = output16 + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+    } // end z
+
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevDownAbove_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels);
+
+  // could call prevDown_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint8_t *outY = output + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+      
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outY = output + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+    }
+    
+    // run Above
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  } // end 8 bit
+  
+  
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+
+  // could call prevDown_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint16_t *outY = output16 + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_forward_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+      
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outY = output16 + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+    }
+    
+    // run Above
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_forward_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  } // end 16 bit
+
+}
+
+/******************************************************************************/
+
+static
+void prevDownAbove_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  if (bitDepth == 8) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels);
+
+    // run Above
+    for (size_t y = 0; y < size2; ++y) {
+      uint8_t *outY = output + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+  
+  // could call prevDown_reverse
+    for (size_t z = 0; z < size3; ++z) {
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint8_t *outY = output + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outY+c,size2,int(rowStep));
+        }
+      } // end x
+      
+      // run previous
+      for (size_t y = 0; y < size2; ++y) {
+        uint8_t *outY = output + y*rowStep;
+        for (int c = 0; c < channels; ++c) {
+          prev_reverse_inplace(outY+c,size1,int(colStep));
+        }
+      } // end y
+    } // end z
+
+  } // end 8 bit
+
+
+  if (bitDepth == 16) {
+    // copy data into output
+    memcpy(output,input,size1*size2*size3*channels*2);
+    uint16_t *output16 = (uint16_t*)output;
+    
+    // run Above
+    for (size_t y = 0; y < size2; ++y) {
+      uint16_t *outY = output16 + y*rowStep;
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outX = outY + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outX+c,size3,int(planeStep));
+        }
+      } // end x
+    } // end y
+
+  // could call prevDown_forward
+    for (size_t z = 0; z < size3; ++z) {
+      // run Down
+      for (size_t x = 0; x < size1; ++x) {
+        uint16_t *outY = output16 + x*colStep;
+        for (int c = 0; c < channels; ++c) {
+          next_reverse_inplace(outY+c,size2,int(rowStep));
         }
       } // end x
       
