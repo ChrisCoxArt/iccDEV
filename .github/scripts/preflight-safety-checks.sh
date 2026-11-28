@@ -13,16 +13,19 @@ set -euo pipefail
 REQUIRE_TOOLS=0
 FAST_LANE=0
 FAST_SCOPE=""
+WORKFLOW_RISK_ONLY=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --require-tools) REQUIRE_TOOLS=1; shift ;;
+    --workflow-risk-only) WORKFLOW_RISK_ONLY=1; shift ;;
     --fast-lane) FAST_LANE=1; shift ;;
     --fast-lane=matlab) FAST_LANE=1; FAST_SCOPE="matlab"; shift ;;
     --help|-h)
-      echo "Usage: preflight-safety-checks.sh [--fast-lane[=matlab]] [--require-tools]"
+      echo "Usage: preflight-safety-checks.sh [--fast-lane[=matlab]] [--require-tools] [--workflow-risk-only]"
       echo ""
       echo "  --fast-lane         Scan changed workflow/script surfaces and skip CodeQL."
       echo "  --fast-lane=matlab  Limit the fast lane to MATLAB workflow infrastructure."
+      echo "  --workflow-risk-only  Run the shared whole-workflow policy check only."
       echo "  --require-tools  Fail instead of skipping unavailable optional tools."
       exit 0
       ;;
@@ -30,12 +33,18 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$WORKFLOW_RISK_ONLY" -eq 1 ]; then
+  FAST_LANE=0
+  FAST_SCOPE=""
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="${PREFLIGHT_SCAN_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 FIXED_OUTPUT_BATCHING_CHECKER="$SCRIPT_DIR/check-workflow-fixed-output-batching.py"
 TARGET_FIXED_OUTPUT_BATCHING_CHECKER="$REPO_ROOT/.github/scripts/check-workflow-fixed-output-batching.py"
 ACTION_PIN_CHECKER="$SCRIPT_DIR/check-workflow-action-pins.py"
 TARGET_ACTION_PIN_CHECKER="$REPO_ROOT/.github/scripts/check-workflow-action-pins.py"
+CACHE_POLICY_CHECKER="$SCRIPT_DIR/check-workflow-cache-policy.sh"
 cd "$REPO_ROOT"
 
 failures=0
@@ -66,7 +75,7 @@ skip_or_fail() {
 }
 
 HADOLINT_IMAGE="${PREFLIGHT_HADOLINT_IMAGE:-hadolint/hadolint@sha256:fdf19d026b54834f88c62774fdf2a61ff3b586a42632e5070674d41a796bfdf3}"
-TRIVY_IMAGE="${PREFLIGHT_TRIVY_IMAGE:-aquasec/trivy@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c}"
+TRIVY_IMAGE="${PREFLIGHT_TRIVY_IMAGE:-aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb}"
 TRIVY_CACHE_DIR="${PREFLIGHT_TRIVY_CACHE_DIR:-${TMPDIR:-/tmp}/iccdev-trivy-cache-$$}"
 
 run_hadolint() {
@@ -110,14 +119,19 @@ run_doxygen_check() {
   local output_dir status=0
   output_dir="$(mktemp -d "${TMPDIR:-/tmp}/iccdev-doxygen.XXXXXX")"
 
-  if ! doxygen .github/ci/doxygen/Doxyfile \
-    "OUTPUT_DIRECTORY=$output_dir" \
-    "WARN_LOGFILE=$output_dir/doxygen-warnings.log"; then
+  if ! {
+    cat .github/ci/doxygen/Doxyfile
+    printf '\nOUTPUT_DIRECTORY = %s\n' "$output_dir"
+    printf 'WARN_LOGFILE = %s/doxygen-warnings.log\n' "$output_dir"
+  } | doxygen -; then
     status=1
   fi
   if [ -s "$output_dir/doxygen-warnings.log" ]; then
     cat "$output_dir/doxygen-warnings.log" >&2
     status=1
+  fi
+  if [ "$status" -eq 0 ]; then
+    python3 "$SCRIPT_DIR/check-doxygen-html.py" "$output_dir/html" || status=1
   fi
 
   rm -rf "$output_dir"
@@ -125,7 +139,7 @@ run_doxygen_check() {
 }
 
 run_workflow_cache_policy() {
-  .github/scripts/check-workflow-cache-policy.sh "${workflow_files[@]}"
+  "$CACHE_POLICY_CHECKER" "${workflow_files[@]}"
 }
 
 run_workflow_bash_prologue_policy() {
@@ -480,7 +494,6 @@ def job_context(workflow, job):
 
 failures = 0
 warnings = 0
-cache_publish = 0
 artifact_intake = 0
 artifact_publish = 0
 auth_canaries = 0
@@ -492,7 +505,6 @@ reviewed_pr_script_exceptions = 0
 yaml_anchor_canaries = 0
 package_install_canaries = 0
 reviewed_package_install_exceptions = 0
-workflow_cache_canaries = 0
 
 all_workflows = {}
 for workflow_path in sorted(Path(".github/workflows").glob("*.yml")) + sorted(Path(".github/workflows").glob("*.yaml")):
@@ -558,61 +570,6 @@ for path in sys.argv[1:]:
             block = with_block(step)
             label = step_label(path, job_name, index, step)
             pr_context = bool(workflow_triggers(workflow) & {"pull_request", "pull_request_target"})
-
-            if uses.startswith("actions/cache@"):
-                print(f"[FAIL] {label}: actions/cache is prohibited", file=sys.stderr)
-                failures += 1
-                workflow_cache_canaries += 1
-                cache_publish += 1
-
-            if uses.startswith("docker/build-push-action@"):
-                for key in ("cache-from", "cache-to"):
-                    cache_value = str(block.get(key, "")).strip()
-                    if cache_value:
-                        print(f"[FAIL] {label}: Docker Buildx {key} is prohibited",
-                              file=sys.stderr)
-                        failures += 1
-                        workflow_cache_canaries += 1
-                        if key == "cache-to":
-                            cache_publish += 1
-
-            if uses.startswith("msys2/setup-msys2@"):
-                if str(block.get("cache", "")).strip().lower() not in {"false", "0", "no", "off"}:
-                    print(f"[FAIL] {label}: msys2/setup-msys2 cache must be disabled with cache: false",
-                          file=sys.stderr)
-                    failures += 1
-                    workflow_cache_canaries += 1
-
-            for cache_key in ("cache", "restore-keys", "save-always"):
-                if cache_key not in block:
-                    continue
-                cache_value = str(block.get(cache_key, "")).strip().lower()
-                if cache_key == "cache" and cache_value in {"", "false", "0", "no", "off"}:
-                    continue
-                print(f"[FAIL] {label}: workflow cache input {cache_key} is prohibited",
-                      file=sys.stderr)
-                failures += 1
-                workflow_cache_canaries += 1
-                if cache_key == "save-always":
-                    cache_publish += 1
-
-            for cache_key in ("cache-binary", "cache-dependency-path"):
-                if cache_key not in block:
-                    continue
-                cache_value = str(block.get(cache_key, "")).strip().lower()
-                if cache_key == "cache-binary" and cache_value in {"", "false", "0", "no", "off"}:
-                    continue
-                print(f"[FAIL] {label}: workflow cache input {cache_key} is prohibited",
-                      file=sys.stderr)
-                failures += 1
-                workflow_cache_canaries += 1
-
-            if str(block.get("no-cache", "")).strip().lower() == "false":
-                print(f"[FAIL] {label}: Docker Buildx no-cache:false is prohibited",
-                      file=sys.stderr)
-                failures += 1
-                workflow_cache_canaries += 1
-                cache_publish += 1
 
             if uses.startswith("actions/download-artifact@") and publish_context:
                 if "name" not in block and "pattern" not in block:
@@ -687,8 +644,6 @@ for path in sys.argv[1:]:
                     failures += 1
                     package_install_canaries += 1
 
-print(f"cache publish canaries: {cache_publish}")
-print(f"workflow cache canaries: {workflow_cache_canaries}")
 print(f"artifact intake canaries: {artifact_intake}")
 print(f"artifact publish canaries: {artifact_publish}")
 print(f"untrusted PR artifact canaries: {untrusted_artifacts}")
@@ -1113,6 +1068,15 @@ for file in "${unique_changed_files[@]}"; do
   esac
 done
 
+if [ "$WORKFLOW_RISK_ONLY" -eq 1 ]; then
+  if [ "${#workflow_files[@]}" -eq 0 ]; then
+    echo "[FAIL] No workflows found for the shared workflow policy check" >&2
+    exit 1
+  fi
+  run_workflow_risk_subset
+  exit
+fi
+
 if [ "${#workflow_files[@]}" -gt 0 ]; then
   run_check "YAML parse" python3 - "${workflow_files[@]}" <<'PY'
 import sys
@@ -1133,10 +1097,10 @@ PY
   run_check "workflow fixed-output batching policy" \
     run_workflow_fixed_output_batching_policy
 
-  if command -v actionlint >/dev/null 2>&1; then
-    run_check "actionlint" actionlint -no-color "${workflow_files[@]}"
+  if command -v jactionlint >/dev/null 2>&1; then
+    run_check "jactionlint" jactionlint --profile correctness --no-color "${workflow_files[@]}"
   else
-    skip_or_fail "actionlint"
+    skip_or_fail "jactionlint"
   fi
 
   if command -v yamllint >/dev/null 2>&1; then

@@ -197,10 +197,8 @@ uses the same helper, requiring native validation. It is manual-dispatch only;
 when dispatched from `master`, `ci-qa-pr-docker-testing`,
 `ci-publish-colourbill-ctrl`, or a release tag, it publishes the corresponding
 approved image tags. Other feature branches remain non-publishing.
-The read-only `ci-docker-pr` caller uses it when building the changed Dockerfile;
-its trusted-base-image-only path does not claim to test a new runtime. No PR
-runtime artifacts are uploaded. The MCP package workflow includes the shared
-scanner and smoke helper paths in its test triggers.
+The MCP package workflow includes the shared scanner and smoke helper paths in
+its test triggers.
 
 The sole supported Dockerfile is the unified sanitizer image. Do not reintroduce
 retired per-variant Dockerfiles to test optional native-library behavior.
@@ -254,7 +252,8 @@ MemorySanitizer origins under `/opt/iccdev-msan-libcxx`. This avoids false
 reports at uninstrumented C++ and XML runtime boundaries. The system unwinder
 remains uninstrumented so MSan can report findings without recursively
 instrumenting its own stack unwinding. The QA link uses `-nostdlib++` and fails if `ldd`
-still resolves libstdc++ for the JSON, XML, or threaded test binaries, or if
+still resolves libstdc++ for the JSON, XML, ApplyNamedCmm, or threaded test
+binaries, or if
 `iccFromXml` resolves the distribution libxml2. Build and run the focused JSON,
 XML, and threaded controls with:
 
@@ -266,9 +265,11 @@ This is a Debug-only diagnostic lane. Release, RelWithDebInfo, and MinSizeRel
 always compile taint tracing out, including when
 `ICCDEV_ENABLE_TAINT_TRACE=ON` is requested. A later Debug reconfigure retains
 the requested option and enables tracing again. The malformed parametric-curve
-and nonnumeric colorant PCS fixtures are fail-closed controls; valid fixtures
-exercise the same paths and must remain MemorySanitizer-clean. Because none of
-those fixtures leaves poisoned bytes, both QA scripts first run
+and nonnumeric colorant PCS fixtures are fail-closed controls. The truncated
+legacy colour-data header is also rejected before its signature bytes are read
+(#3066); valid fixtures exercise the same paths and must remain
+MemorySanitizer-clean. Because none of those fixtures leaves poisoned bytes,
+both QA scripts first run
 `iccTaintTraceMemoryStateProbe`, which poisons a buffer itself and must be
 traced as `state=poisoned first_bad=5`. The Memcheck script expects that target
 built in the same Debug tree as `iccFromJson`.
@@ -304,6 +305,10 @@ does not bootstrap third-party runtimes, so the focused MSan QA script owns
 the linkage assertions and XML regression control. Use
 `linux-clang-valgrind` for a separate non-sanitized Debug tree and
 `linux-clang-tsan` for a separate race-detector tree.
+The canonical host ASan, TSan, and MSan preset and direct-CMake one-liners are
+in [Build](build.md). They run preset discovery from
+`Build/Cmake`; do not append `-S Build/Cmake` to a root-directory
+`cmake --preset` invocation.
 
 For a local PR #2378 comparison, check out the default branch as `TOOLING` and
 the PR head as `TARGET`. These setup commands are each independently
@@ -448,6 +453,14 @@ docker run --rm iccdev:local bash -lc '
 '
 ```
 
+The manual `ci-docker` workflow defaults `use_build_cache` to `true`. It first
+tries the last validated integration image, then `latest`, and resolves any
+available image to an immutable manifest digest before importing its inline
+BuildKit metadata. If neither image exists, the workflow performs a cold build.
+Successful published images carry only the inline `min` cache; no GitHub
+Actions cache or separate cache image is written. Dispatch with
+`use_build_cache=false` for an explicit clean hosted rebuild.
+
 ## Maintainer preflight and security checks
 
 Run this complete local preflight from a clean checkout before pushing a
@@ -459,7 +472,7 @@ environment, workflow and Dockerfile policy, shipped analyzer inventory,
 runtime behavior, and image health check.
 
 ```bash
-command -v docker gh actionlint zizmor hadolint trivy
+command -v docker gh jactionlint zizmor hadolint trivy
 git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
 PREFLIGHT_BASE_REF=origin/master .github/scripts/preflight-safety-checks.sh --require-tools
 
@@ -506,7 +519,7 @@ dependencies over time.
 ### SAST and image scanning
 
 `preflight-safety-checks.sh --require-tools` runs the workflow, shell,
-Dockerfile, and configuration SAST checks, including actionlint, yamllint,
+Dockerfile, and configuration SAST checks, including jactionlint, yamllint,
 zizmor, ShellCheck, hadolint, and Trivy configuration scanning. For
 component-partitioned cppcheck and clang-tidy reports, use the exact
 maintainer static-analysis reproduction in \ref md_docs_2build "the build guide".

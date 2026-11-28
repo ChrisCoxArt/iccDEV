@@ -217,7 +217,7 @@ void Usage(FILE* stream)
   fprintf(stream, "    0 - Linear\n");
   fprintf(stream, "    1 - Tetrahedral\n\n");
 
-  fprintf(stream, "  For init_intent/intent1/intent2/mid_intent:\n");
+  fprintf(stream, "  For intent1/intent2/mid_intent:\n");
   fprintf(stream, "     0 - Perceptual\n");
   fprintf(stream, "     1 - Relative\n");
   fprintf(stream, "     2 - Saturation\n");
@@ -226,7 +226,11 @@ void Usage(FILE* stream)
   fprintf(stream, "     40 + Intent - with BPC\n");
   fprintf(stream, "     90 + Intent - Colorimetric Only\n");
   fprintf(stream, "    100 + Intent - Spectral Only\n");
-  fprintf(stream, " +10000 - Use V5 sub-profile if present\n");
+  fprintf(stream, " +10000 - Use V5 sub-profile if present\n\n");
+
+  fprintf(stream, "  For init_intent:\n");
+  fprintf(stream, "    Use the selectors above except 40 + Intent.\n");
+  fprintf(stream, "    BPC is a profile-stage option and is rejected for -INIT.\n");
   
   fprintf(stream, "\n");
 }
@@ -484,29 +488,29 @@ int main(int argc, const char* argv[])
     }
 
     if (!exportFile.empty()) {
+      json cfgJson;
+      json applyJson, profilesJson;
+
+      cfgApply.toJson(applyJson);
+
+      if (bExportData) {
+        json dataJson;
+        cfgData.toJson(dataJson);
+        cfgJson["colorData"] = dataJson;
+
+        applyJson["srcFile"] = nullptr;
+        applyJson["srcType"] = "colorData";
+      }
+
+      cfgJson["dataFiles"] = applyJson;
+
+      cfgSearchApply.toJson(profilesJson);
+      cfgJson["searchApply"] = profilesJson;
+
+
+      std::string jsonText = cfgJson.dump(1);
       FILE* f = icOpenWriteTextFile(exportFile.c_str());
       if (f) {
-        json cfgJson;
-        json applyJson, profilesJson;
-
-        cfgApply.toJson(applyJson);
-
-        if (bExportData) {
-          json dataJson;
-          cfgData.toJson(dataJson);
-          cfgJson["colorData"] = dataJson;
-
-          applyJson["srcFile"] = nullptr;
-          applyJson["srcType"] = "colorData";
-        }
-
-        cfgJson["dataFiles"] = applyJson;
-
-        cfgSearchApply.toJson(profilesJson);
-        cfgJson["searchApply"] = profilesJson;
-
-
-        std::string jsonText = cfgJson.dump(1);
         size_t n = fwrite(jsonText.c_str(), 1, jsonText.size(), f);
         if (n != jsonText.size()) {
           printf("Error writing json config file '%s'\n", icSanitizeConsoleText(exportFile.c_str()).c_str());
@@ -648,7 +652,20 @@ int main(int argc, const char* argv[])
   //Get and validate the destination color space from the CMM.
   icColorSpaceSignature DestspaceSig = pCmm->GetDestSpace();
   icUInt32Number nDestSamples = icGetSpaceSamples(DestspaceSig);
-  
+
+  //The destination mirror of the source remap above, as in iccApplyNamedCmm:
+  //the search writes the destination profile's 'XYZ '/'Lab ' device values,
+  //whose encoding the profile defines, not PCS-encoded data. GetDestSpace()
+  //reports the PCS signature; GetLastXformDest() names the device space.
+  //Without this FromInternalEncoding() applied icXyzFromPcs to device XYZ,
+  //doubling it (65535/32768). The data file still records 'XYZ '/'Lab '.
+  icColorSpaceSignature DestEncodeSig = DestspaceSig;
+  if (IsSpacePCS(DestspaceSig)) {
+    icColorSpaceSignature lastXformDest = pCmm->GetLastXformDest();
+    if (lastXformDest == icSigDevXYZData || lastXformDest == icSigDevLabData)
+      DestEncodeSig = lastXformDest;
+  }
+
   //Allocate pixel buffers for performing encoding transformations
   CIccPixelBuf SrcPixel(nSrcSamples+16), DestPixel(nDestSamples+16), Pixel(icIntMax(nSrcSamples, nDestSamples)+16);
 
@@ -658,6 +675,15 @@ int main(int argc, const char* argv[])
 
   destEncoding = cfgApply.m_dstEncoding;
   outData.m_encoding = destEncoding;
+
+  //The remapped signature meets FromInternalEncoding()'s device default: arm,
+  //which clips float and percent to 0.0-1.0 whenever bClip. Leave the three
+  //encodings the source remap leaves unclipped (#2150) unclipped here too.
+  bool bDestClip = true;
+  if (DestEncodeSig != DestspaceSig &&
+      (destEncoding == icEncodeFloat || destEncoding == icEncodeUnitFloat ||
+       destEncoding == icEncodePercent))
+    bDestClip = false;
 
   outData.m_srcSpace = SrcspaceSig;
 
@@ -719,7 +745,8 @@ int main(int argc, const char* argv[])
 
     for (size_t index = 0; index < outputs.size(); ++index) {
       icFloatNumber* dst = dstPixels.data() + index * nDestSamples;
-      if (CIccCmm::FromInternalEncoding(DestspaceSig, destEncoding, dst, dst)) {
+      if (CIccCmm::FromInternalEncoding(DestEncodeSig, destEncoding, dst, dst,
+                                        bDestClip)) {
         printf("Invalid final data encoding\n");
         return -1;
       }
@@ -768,7 +795,7 @@ int main(int argc, const char* argv[])
       printf("Profile application failed.\n");
       return -1;
     }
-    if(CIccCmm::FromInternalEncoding(DestspaceSig, destEncoding, DestPixel, DestPixel)) {
+    if(CIccCmm::FromInternalEncoding(DestEncodeSig, destEncoding, DestPixel, DestPixel, bDestClip)) {
       printf("Invalid final data encoding\n");
       return -1;
     }

@@ -20,7 +20,7 @@ Use this skill when changing `.github/workflows/ci-afl-smoke.yml`,
 2. Validate workflow syntax and governance:
 
    ```bash
-   actionlint .github/workflows/ci-afl-smoke.yml
+   jactionlint --profile correctness --no-color .github/workflows/ci-afl-smoke.yml
    yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable, truthy: disable}}' .github/workflows/ci-afl-smoke.yml
    .github/scripts/preflight-safety-checks.sh --require-tools
    ```
@@ -41,7 +41,7 @@ Use this skill when changing `.github/workflows/ci-afl-smoke.yml`,
    apt-get -o Acquire::Retries=3 -o Dpkg::Use-Pty=0 update -qq
    apt-get install -y -qq --no-install-recommends llvm-22-dev zlib1g-dev >/tmp/apt-install.log
    afl_src=$(mktemp -d)
-   afl_ref=2400206be6fe0d93681c8a5c1535209366602eb1
+   afl_ref=441e2cdbd690c00174b1fa54d0b144bbc24a736c
    git clone --filter=blob:none --no-checkout https://github.com/AFLplusplus/AFLplusplus.git "$afl_src"
    git -C "$afl_src" fetch --depth=1 origin "$afl_ref"
    git -C "$afl_src" checkout --detach FETCH_HEAD
@@ -69,7 +69,7 @@ Use this skill when changing `.github/workflows/ci-afl-smoke.yml`,
 - Keep workflow triggers manual or reusable unless maintainers explicitly widen
   them.
 - Keep CI AFL++ tooling pinned to commit
-  `2400206be6fe0d93681c8a5c1535209366602eb1` and rebuilt against the unified
+  `441e2cdbd690c00174b1fa54d0b144bbc24a736c` and rebuilt against the unified
   image's Clang/LLVM major version.
 - The unified image packages the compiler runtime needed by its packaged
   `afl-clang-fast` for short local smoke checks. The AFL workflow must still
@@ -77,6 +77,10 @@ Use this skill when changing `.github/workflows/ci-afl-smoke.yml`,
 - Require a matching Clang 21 or Clang 22 C/C++ pair. The packaged wrapper uses
   21 and the rebuilt workflow wrapper uses 22; reject older or mismatched
   `AFL_CC` and `AFL_CXX` values before configuring iccDEV.
+- Preserve valid caller `AFL_TESTCACHE_SIZE` settings. Reject non-numeric
+  values and normalize positive values below the AFL++ 5.04a minimum of 128
+  MiB to `0`, with a warning, rather than letting AFL++ abort before starting
+  the forkserver or allocating more memory implicitly for every target.
 - Keep the workflow bootstrap narrow: build `afl-fuzz`, `afl-showmap`,
   `afl-cc`, `afl-compiler-rt.o`, `SanitizerCoveragePCGUARD.so`, and
   `cmplog-routines-pass.so`. Avoid broad AFL++ targets that enter optional GCC

@@ -88,6 +88,7 @@ jobs:
       LINT_SCOPE_INPUT: ${{ inputs['lint-scope'] || 'auto' }}
       RUN_CPPCHECK_INPUT: ${{ inputs['run-cppcheck'] && 'true' || 'false' }}
       RUN_CLANG_TIDY_INPUT: ${{ inputs['run-clang-tidy'] && 'true' || 'false' }}
+      RUN_SCAN_BUILD_INPUT: ${{ inputs['run-scan-build'] && 'true' || 'false' }}
       BUILD_DIR: /tmp/iccdev-pr-lint-build
 
     steps:
@@ -97,12 +98,15 @@ jobs:
           fetch-depth: 50
           persist-credentials: false
 
-      - name: Checkout trusted sanitizer helpers
+      - name: Checkout trusted analysis helpers
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: trusted
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/ci/lint-reviewed-findings.json
+            .github/ci/qa-detection-matrix.json
           fetch-depth: 1
           persist-credentials: false
 
@@ -138,6 +142,15 @@ jobs:
               ;;
             *)
               echo "Invalid clang-tidy toggle" >&2
+              exit 1
+              ;;
+          esac
+
+          case "${RUN_SCAN_BUILD_INPUT}" in
+            true|false)
+              ;;
+            *)
+              echo "Invalid scan-build toggle" >&2
               exit 1
               ;;
           esac
@@ -284,6 +297,7 @@ jobs:
               --suppress=unknownMacro:Tools/wxWidget/wxProfileDump/wxProfileDump.cpp \
               -DICCPROFLIBVER='"cppcheck"' \
               -DICFLOATSFX='"f"' \
+              -DPNG_LIBPNG_VER_STRING='"cppcheck"' \
               -j "$(nproc)" \
               --project="$BUILD_DIR/compile_commands.json" \
               --file-filter="*/${component}/*" \
@@ -352,6 +366,44 @@ jobs:
             [ -f "$report" ] && cat "$report" >> lint_reports/clang_tidy.txt
           done
 
+      - name: Audit high-signal static-analysis findings
+        if: >-
+          always() &&
+          steps.files.outputs.file_count != '0' &&
+          (env.RUN_CPPCHECK_INPUT == 'true' ||
+          env.RUN_CLANG_TIDY_INPUT == 'true')
+        run: |
+          set -euo pipefail
+          git config --global credential.helper ""
+          unset GITHUB_TOKEN || true
+          git config --add safe.directory "$PWD"
+          # shellcheck disable=SC1091
+          source trusted/.github/scripts/sanitize-sed.sh
+
+          mkdir -p lint_reports
+          [ -f lint_reports/cppcheck.txt ] || : > lint_reports/cppcheck.txt
+          [ -f lint_reports/clang_tidy.txt ] || : > lint_reports/clang_tidy.txt
+          audit_tool_args=()
+          if [ "$RUN_CPPCHECK_INPUT" = 'true' ]; then
+            audit_tool_args+=(--enabled-tool cppcheck)
+          fi
+          if [ "$RUN_CLANG_TIDY_INPUT" = 'true' ]; then
+            audit_tool_args+=(--enabled-tool clang-tidy)
+          fi
+          python3 trusted/.github/scripts/qa-detection-matrix.py \
+            --input trusted/.github/ci/qa-detection-matrix.json \
+            --repo-root "$PWD" \
+            --markdown lint_reports/qa-detection-matrix.md \
+            --json lint_reports/qa-detection-matrix.json
+          python3 trusted/.github/scripts/audit-lint-findings.py \
+            --cppcheck lint_reports/cppcheck.txt \
+            --clang-tidy lint_reports/clang_tidy.txt \
+            --baseline trusted/.github/ci/lint-reviewed-findings.json \
+            --repo-root "$PWD" \
+            --scope-files changed_files.txt \
+            --output-dir lint_reports \
+            "${audit_tool_args[@]}"
+
       - name: Generate lint summary
         if: always()
         env:
@@ -391,6 +443,7 @@ jobs:
             echo "| Source files | $(sanitize_line "$SELECTED_FILE_COUNT") |"
             echo "| cppcheck enabled | $(sanitize_line "$RUN_CPPCHECK_INPUT") |"
             echo "| clang-tidy enabled | $(sanitize_line "$RUN_CLANG_TIDY_INPUT") |"
+            echo "| scan-build enabled | $(sanitize_line "$RUN_SCAN_BUILD_INPUT") |"
             echo ""
             echo "### Finding counts"
             echo ""
@@ -434,6 +487,20 @@ jobs:
               "$(sanitize_line "$tidy_lines")" \
               "$(sanitize_line "$tidy_warns")" \
               "$(sanitize_line "$tidy_errs")"
+            echo ""
+
+            echo "### High-signal finding audit"
+            echo ""
+            echo '```text'
+            if [ -f lint_reports/static-analysis-audit.txt ]; then
+              while IFS= read -r line; do
+                sanitize_code_line "$line"
+                echo ""
+              done < lint_reports/static-analysis-audit.txt
+            else
+              echo "Not run (a lint tool was disabled, no files were selected, or setup failed)."
+            fi
+            echo '```'
             echo ""
 
             # A counter that quietly reads 0 against a non-empty report is exactly how the
@@ -721,6 +788,9 @@ jobs:
           # content-hash identities are reviewed analyzer-modeling false positives.
           # A changed source line, function, path, or diagnostic remains actionable
           # and fails the job so that the baseline cannot drift silently.
+          # The IccProfileVisualize PDF/JSON reports assume fdopen() can return
+          # stdout. Both callers pass nonempty filenames, so the opened regular
+          # file is closed by icFlushAndClose() on every reachable path.
           is_reviewed_false_positive() {
             case "$1" in
               'Tools/CmdLine/IccCmdLineUtil.h|icSha256File|Stream already in EOF|9aba913bc0fe76b25c71547da10b68da' | \
@@ -736,6 +806,8 @@ jobs:
               'Tools/CmdLine/IccProfilePlot/MiniTIFF.cpp|WriteTIFF|Resource leak|2222e639d697969968cd3ea9c59183c3' | \
               'IccConnect/IccLibConnect/IccJsonUtil.cpp|saveJsonAs|Resource leak|29db7ce8d2bae091782aefe01b4b2bff' | \
               'Tools/CmdLine/IccProfilePlot/MiniPDF.cpp|CloseFile|Resource leak|6c3bedb35809b66b71f6bbeb51e804cc' | \
+              'Tools/CmdLine/IccProfileVisualize/MiniPDF.cpp|CloseFile|Resource leak|5289b00349e0d17e42d26db60e442592' | \
+              'Tools/CmdLine/IccProfileVisualize/dataToJSON.cpp|outputDataToJSON|Resource leak|8b089989995bcd31fc682d57569414ad' | \
               'IccConnect/IccLibConnect/IccCmmConfig.cpp|toIt8|Resource leak|6fa21eca8aff53685574c31d9b149ae3' | \
               'Tools/CmdLine/IccProfilePlot/MiniSVG.cpp|CloseFile|Resource leak|bcb4da4aa1215ef6868e7a37b6156bad' | \
               'Tools/CmdLine/IccJpegDump/iccJpegDump.cpp|ExtractIccFromJpeg|Resource leak|d9ed6da13d55b573439a18caaac16929' | \

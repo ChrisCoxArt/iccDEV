@@ -1,20 +1,11 @@
 # Audit Workflow Governance Compliance
 
-Use this prompt to audit any GitHub Actions workflow for compliance.
+Use this prompt to audit any GitHub Actions workflow for compliance. Follow
+`AGENTS.md` for scope and review limits.
 
 For maintainer-owned CI, release, packaging, Docker, MCP, and security
-automation, prefer conservative evidence over speed: run the applicable local
-security battery, patch confirmed findings, retest, and document accepted
-scanner noise with a rationale.
-
-## Review Convergence
-
-Review only a frozen head that passes
-`docs/governance/UPSTREAM_PR_READINESS.md`. Review the complete PR and
-cumulative diff, not incremental slices. A requested change returns the branch
-to branch-only grooming; renew the readiness evidence before a complete
-re-review. If a re-review finds any new blocker, including one in the repair, stop serial
-automated review and require maintainer direction.
+automation, run the applicable local security checks, patch confirmed findings,
+retest the affected behavior, and classify scanner noise with a rationale.
 
 ## Audit Checklist
 
@@ -90,22 +81,24 @@ For EVERY `run:` step in the workflow, verify:
 - [ ] Documented container commands work from a fresh checkout or clean
       container, with explicit ref fetches when comparing branches
 
-### 10. Review-Churn Prevention
-- [ ] Review the repeat-review avoidance checklist for the changed surface (canonical: `docs/regression-workflow-governance.md`, section "Recent maintainer PRs...").
-- [ ] Contract matrix maps every changed workflow, helper, Dockerfile, manifest,
-      and dependency updater to its consumer, failure path, trigger, and local
-      evidence before the first review.
-
-### 11. Full Run Log Audit
+### 10. Full Run Log Audit
 - [ ] Full log archive downloaded with `gh api /repos/OWNER/REPO/actions/runs/RUN_ID/logs`
 - [ ] Runtime diagnostics grepped across every job, not only failed jobs
 - [ ] Echoed shell source filtered out before classifying findings
 - [ ] Green-run `##[error]`, `##[warning]`, and `CMake Warning` lines reviewed
 - [ ] Install/uninstall logs checked for duplicate manifest paths and missing files
 - [ ] Package-manager and cache warnings classified as fixed, deferred, or baseline
+- [ ] Each allowed cache contains one immutable archive, uses a literal exact
+      key containing its SHA-256, and re-verifies that digest before extraction
+- [ ] Pull requests cannot save Actions caches; low-trust metadata and package
+      or release workflows do not restore or save caches; trusted saves run
+      only after a restore miss
+- [ ] Docker cache imports resolve a previously validated canonical image to an
+      immutable digest, export only inline metadata, and retain a no-cache mode
+- [ ] Cache pilots record cold/warm elapsed time, hit status, and entry size
 - [ ] Matrix smoke-test skips reviewed for missing coverage
 
-### 12. Comprehensive Matrix Coverage
+### 11. Comprehensive Matrix Coverage
 - [ ] The comprehensive matrix calls MSVC, ClangCL, and MinGW UCRT64 Windows
       coverage.
 - [ ] One Unix and one Windows lane run complete CTest with
@@ -116,11 +109,11 @@ For EVERY `run:` step in the workflow, verify:
 
 ## Running the Audit
 
-### Automated (preferred)
+### Hosted audit
 
-The cross-platform governance scanner runs automatically on every pull request
-as the read-only PR security canary. For branch, ref, or focused maintainer
-review, trigger it manually:
+The cross-platform governance scanner is a read-only manual and reusable
+workflow. Trigger its Linux and Windows audits directly for a branch, ref, or
+focused maintainer review:
 
 ```bash
 gh workflow run ci-pr-risk-security-analysis.yml \
@@ -158,7 +151,7 @@ grep -c 'credential.helper' "$FILE"  # should equal number of run: blocks
 
 ```bash
 python3 -c "import yaml; yaml.safe_load(open('$FILE')); print('YAML OK')"
-actionlint -no-color "$FILE"
+jactionlint --profile correctness --no-color "$FILE"
 yamllint -d '{extends: default, rules: {document-start: disable, truthy: disable, line-length: {max: 120}}}' "$FILE"
 zizmor "$FILE"
 hadolint Dockerfile*
@@ -215,7 +208,7 @@ rg -n '##\[error\]|##\[warning\]|::error|::warning|CMake Warning|File ".+" does 
 CodeQL Actions analysis is required for workflow changes. CodeQL Python
 analysis is required for changed Python scripts. Full CodeQL C/C++ remains
 required for related C/C++ or CMake changes. Pair CodeQL with YAML parsing,
-`actionlint`, ShellCheck, `yamllint`, and the workflow permission audit because
+`jactionlint`, ShellCheck, `yamllint`, and the workflow permission audit because
 no single scanner covers the full CI threat model.
 
 ## Reference Workflows

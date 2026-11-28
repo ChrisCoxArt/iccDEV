@@ -163,16 +163,33 @@ For multiline content, sanitize one line at a time.
 ## Cache, Artifact, and Publish Boundaries
 
 Treat cache, artifact, and release boundaries as security boundaries. GitHub's
-secure-use guidance favors least-privilege tokens, SHA-pinned actions, explicit
-environment protection for secrets, and manually reviewed logs for secret
-exposure. The Wiz GitHub Actions guidance highlights the same practical risks:
-credential theft, poisoned pipeline execution, artifact handling, and cache or
-tooling state crossing into release or package publishing.
+cache service treats entries as unsigned state visible to other workflow runs.
+Never cache secrets, credentials, build outputs, package trees, binaries,
+coverage, CTest state, or files derived from PR-controlled source.
 
-Do not use `actions/cache` or Docker Buildx `type=gha` cache in jobs that publish
-packages, containers, attestations, or GitHub Releases. Release and publishing
-jobs must rebuild trusted inputs from pinned refs or verified checksums instead
-of restoring mutable cache state.
+The only permitted Actions-service workflow cache is one immutable download
+archive whose exact SHA-256 appears in a literal cache key. Use SHA-pinned
+`actions/cache/restore`
+and `actions/cache/save` steps, one archive path, no restore prefixes, no
+cross-OS restore, and no implicit setup-action cache. Verify the archive's
+pinned checksum on every hit before extraction. Save only after a restore miss
+from trusted `push`, `schedule`, or `workflow_dispatch` events; pull requests
+may restore but must never save.
+
+The manual-only `ci-docker` workflow may import inline cache metadata from a
+previously validated canonical image after resolving its tag to an immutable
+manifest digest. It may export only `type=inline` metadata with the candidate
+image, and it must retain a dispatch input that disables cache use. Do not use
+Docker Buildx `type=gha`, a separate mutable cache image, or a cache written by
+pull-request or fork-controlled code. Final local container proof remains a
+no-cache build.
+
+Do not use any Actions cache or Docker Buildx `type=gha` cache in workflows with
+low-trust metadata triggers or jobs that publish packages, attestations, or
+GitHub Releases. Package and release jobs must rebuild trusted inputs from
+pinned refs or verified checksums. Keep cache use within the free storage
+allowance, prefer a small shared key over per-branch keys, and remove a pilot if
+cache upload/download churn outweighs runner-time savings.
 
 Publishing jobs must download artifacts by explicit `name:` or constrained
 `pattern:` and validate the expected artifact set before packaging, attestation,
@@ -194,7 +211,7 @@ exception must be marked directly before the step with
 exposure still appears in preflight output.
 
 Use preflight canaries for indicators of compromise and auth/accounting drift:
-cache use in publish jobs, broad artifact intake, missing release artifacts,
+cache policy violations, broad artifact intake, missing release artifacts,
 untrusted PR artifact uploads, `secrets: inherit`, token exposure in
 write-permission jobs, dangerous triggers, direct expression interpolation, and
 checkout credential persistence. Package install/build/publish commands in
@@ -202,7 +219,7 @@ workflow `run:` blocks must either use locked, checksummed inputs or be isolated
 to an unprivileged scanner/bootstrap step marked with
 `# preflight: allow-package-install reason=<short-reason>`. Treat token-exposure canaries in
 write-permission jobs as advisory until reviewed and explicitly marked;
-publishing cache, broad artifact intake, and untrusted PR artifact upload
+unsafe cache use, broad artifact intake, and untrusted PR artifact upload
 canaries are blocking.
 
 GitHub App installation tokens, including Actions `GITHUB_TOKEN`, are moving to
@@ -231,36 +248,29 @@ write-back automation to modify assertions on Dependabot branches.
 
 ## Automated Scanner
 
-`ci-pr-risk-security-analysis.yml` checks workflow governance, including action
-pinning, dangerous triggers, credential hygiene, shell hardening, matrix
-expression injection, output sanitization, permissions, Dockerfile security, and
-supply-chain risk.
-It is the required PR security canary for workflow and container risk, and runs
-with read-only permissions through the standalone
-`ci-risk-analysis-gate.yml` caller. It also supports manual `workflow_dispatch`
-runs and reusable `workflow_call` invocation from other CI workflows. Prefer
-calling it over copying scanner logic, and avoid adding a second direct PR
-trigger unless the caller gate is removed to prevent duplicate checks.
+`ci-preflight-safety.yml` runs automatically on path-scoped same-repository PR
+open/reopen/ready events and `master` pushes; it also supports manual dispatch.
+It runs the trusted-base `.github/scripts/preflight-safety-checks.sh` and the
+applicable jactionlint, yamllint, ShellCheck, zizmor, CodeQL Actions/Python,
+permissions, and container checks. Workflow changes scan the full workflow
+set, including unchanged callees. The local script owns deterministic policy,
+including output-write sanitization annotations; run it locally before pushing
+maintainer-owned infrastructure changes. Its `--workflow-risk-only` mode gives
+the risk workflow the same policy result without copying the detector.
 
-`ci-preflight-safety.yml` runs the local pre-flight script on workflow and hook
-changes. When any workflow changes, workflow scanners run against the full
-`.github/workflows/` set so changed reusable callers cannot hide risk in
-unchanged callees. It installs and runs actionlint, yamllint, shellcheck, zizmor,
-CodeQL Actions analysis, and CodeQL query resolution, then delegates repository-specific checks to
-`.github/scripts/preflight-safety-checks.sh`. Dockerfile changes are checked
-with hadolint and Trivy config scanning when those tools or Docker are available.
-Use that script locally before pushing maintainer-owned infrastructure changes.
-The local script intentionally runs only the deterministic subset of
-`ci-pr-risk-security-analysis.yml`: changed-workflow YAML parsing, actionlint,
-yamllint, zizmor, SHA pin checks, dangerous-trigger checks, run-block expression
-injection checks, checkout credential checks, shellcheck for changed scripts,
-cache/artifact publish-boundary canaries, CodeQL Actions analysis for workflow
-changes, CodeQL Python analysis for changed Python scripts, CodeQL query
-resolution, and the workflow permission audit. Shell scripts have no CodeQL
-extractor; keep ShellCheck as the required standalone shell-script SAST while
-CodeQL Actions covers inline workflow `run:` blocks. Leave the full
-owner-visible report, broad repository scan, DAST/runtime review, and any
-GitHub-context-specific classification to the Actions workflow.
+`ci-pr-risk-security-analysis.yml` is an optional manual or reusable, read-only
+full-repository risk inventory. It adds a Linux and native Windows view of
+workflow, Dockerfile, supply-chain, and ref-name risks with an owner-visible
+report. Its Linux job reuses the preflight policy result; the Windows
+`Out-File` audit adds PowerShell-specific visibility. A shared policy failure
+is reported separately from security severity. Manual dispatch defaults to
+`fail_on_findings=true` and both platforms; `workflow_call` defaults to false.
+`severity_threshold` is display-only (HIGH by default for manual dispatch),
+not a finding filter. Dispatch the workflow directly when that broader view is
+needed; it is not an automatic or required merge gate.
+
+Shell scripts have no CodeQL extractor; keep ShellCheck for standalone shell
+scripts while CodeQL Actions covers inline workflow `run:` blocks.
 
 Use tiered CodeQL coverage. Workflow and Python script changes must run the
 pre-flight CodeQL Actions/Python analysis. C/C++/CMake/query/config changes use
@@ -298,18 +308,24 @@ Treat these green-run signals as actionable:
 - Static vcpkg triplets linked against the wrong CRT.
 - Matrix configurations that skip smoke tests for non-Debug variants.
 
-Use YAML parsing, `actionlint`, shellcheck, `yamllint`, `zizmor`, and the
+Use YAML parsing, pinned `jactionlint` with the `correctness` profile,
+shellcheck, `yamllint`, `zizmor`, and the
 workflow permission audit for workflow files. Use `hadolint`, Trivy config, or
 equivalent Dockerfile checks when container files are in scope. Run CodeQL for
 related C/C++ or CMake changes, not as the workflow YAML checker.
+The CI commit pin is in `ci-preflight-safety.yml`; local maintainers can install
+its immutable v2.5.0 release with:
 
-The repository-level `.github/zizmor.yml` temporarily disables zizmor 1.30's
+```bash
+GOTOOLCHAIN=go1.27.3 go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.5.0
+export PATH="$(go env GOPATH)/bin:$PATH"
+```
+
+The repository-level `.github/zizmor.yml` temporarily disables zizmor's
 `self-repository` audit. Keep same-repository `uses:` references in the `./`
-form until released actionlint supports GitHub's `$/` form
-([actionlint #711](https://github.com/rhysd/actionlint/issues/711)) and the
-repository no longer needs GitHub Enterprise Server compatibility.
-Remove the exception and migrate all local references together; do not suppress
-actionlint's syntax validation per workflow.
+form while GitHub Enterprise Server compatibility is required. Remove the
+exception and migrate all local references together; keep jactionlint's syntax
+validation enabled per workflow.
 
 The pre-flight gate must include Dockerfile paths when container files change.
 Dockerfile checks are blocking for changed container files: avoid advisory-only
@@ -320,7 +336,7 @@ Before merging workflow changes, run:
 
 ```bash
 python3 -c "import yaml; [yaml.safe_load(open(p)) for p in ['.github/workflows/<workflow>.yml']]; print('YAML OK')"
-actionlint -no-color .github/workflows/<workflow>.yml
+jactionlint --profile correctness --no-color .github/workflows/<workflow>.yml
 yamllint -d '{extends: default, rules: {document-start: disable, truthy: disable, line-length: {max: 120}}}' .github/workflows/<workflow>.yml
 zizmor .github/workflows/<workflow>.yml
 gh codeql resolve queries .github/codeql-queries/iccdev-security-suite.qls

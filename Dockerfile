@@ -8,21 +8,20 @@
 #
 ###############################################################
 
-FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG GIT_COMMIT=unknown
 ARG BUILD_JOBS=32
 ARG TARGETARCH
 ARG FLAMEGRAPH_COMMIT=41fee1f99f9276008b7cd112fca19dc3ea84ac32
-ARG LLVM_MSAN_LIBCXX_COMMIT=1ab49a973e210e97d61e5db6557180dcb92c3e98
-ARG LIBXML2_MSAN_COMMIT=3d840e17858de03a09fba8b202e3a89267d5795a
+ARG LLVM_MSAN_LIBCXX_COMMIT=ca7933e47d3a3451d81e72ac174dcb5aa28b59d1
+ARG LIBXML2_MSAN_COMMIT=96498992efa48d52b0e8b83058bd88dbdaf153c1
 ARG CURL_VERSION=8.18.0-1ubuntu2.8
 ARG BROTLI_VERSION=1.2.0-3ubuntu0.1
-ARG CODEQL_VERSION=2.27.4
-ARG CODEQL_AMD64_SHA256=89ed56c8ec6bfccef6a0d2e7fe86da0469ca24b4db08b88016ec134b942c17a4
-ARG CODEQL_ARM64_SHA256=7dd066f805dfed19c9c4323d5f2003cd24fabd6e7304cdf799b94a84509fe92b
+ARG CODEQL_VERSION=2.27.5
+ARG CODEQL_AMD64_SHA256=a5f205466b976ea9b345957fc133eeea9021e71aeffc99243ec7b9e99b1d6ed5
+ARG CODEQL_ARM64_SHA256=6f6d9d761cb558f0506acee422ea8f7e38e83d8c1010ad6e676e3bcd56471cca
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -40,10 +39,11 @@ RUN for attempt in 1 2 3; do \
       if apt-get -o Acquire::Retries=3 update \
        && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
     afl++=4.33c-1.1ubuntu1 \
+    apt=3.2.1ubuntu0.1 \
     bash=5.3-2ubuntu1 \
     binutils=2.46-3ubuntu2 \
     build-essential=12.12ubuntu2.26.04.2 \
-    ca-certificates=20260816ubuntu0.26.04.1 \
+    ca-certificates=20260816ubuntu0.26.04.2 \
     clang-21=1:21.1.8-6ubuntu1 \
     clang-22=1:22.1.2-1ubuntu1 \
     clang-tidy-22=1:22.1.2-1ubuntu1 \
@@ -68,11 +68,12 @@ RUN for attempt in 1 2 3; do \
     grep=3.12-1 \
     gpgv=2.4.8-4ubuntu3.1 \
     jq=1.8.1-4ubuntu2 \
+    libapt-pkg7.0=3.2.1ubuntu0.1 \
     libbrotli-dev=${BROTLI_VERSION} \
     libbrotli1=${BROTLI_VERSION} \
     libclang-rt-22-dev=1:22.1.2-1ubuntu1 \
     libclang-rt-21-dev=1:21.1.8-6ubuntu1 \
-    libheif-dev=1.21.2-3ubuntu0.6 \
+    libheif-dev=1.21.2-3ubuntu0.7 \
     libjpeg-dev=8c-2ubuntu12 \
     libjson-xs-perl=4.040-1 \
     libtiff-tools=4.7.0-3ubuntu5 \
@@ -91,7 +92,7 @@ RUN for attempt in 1 2 3; do \
     libxml2-16=2.15.2+dfsg-0.1ubuntu0.3 \
     libxml2-dev=2.15.2+dfsg-0.1ubuntu0.3 \
     lcov=2.4-3 \
-    linux-perf=7.0.0-42.42 \
+    linux-perf=7.0.0-44.44 \
     lsb-release=12.1-2build1 \
     llvm-22=1:22.1.2-1ubuntu1 \
     llvm-22-tools=1:22.1.2-1ubuntu1 \
@@ -126,7 +127,11 @@ RUN for attempt in 1 2 3; do \
       sleep "$((attempt * 10))"; \
     done \
  && apt-get check \
- && command -v cloc doxygen dot find sort lscpu unzip \
+ && for tool in cloc doxygen dot find sort lscpu unzip; do \
+      command -v "$tool" >/dev/null || { echo "missing required tool: $tool" >&2; exit 1; }; \
+    done \
+ && test -s /usr/share/doc/libheif-dev/copyright \
+ && test -s /usr/share/doc/libtiff-dev/copyright \
  && test -f /usr/include/valgrind/memcheck.h \
  && sed -i 's/^#geninfo_unexecuted_blocks = 0$/geninfo_unexecuted_blocks = 1/' /etc/lcovrc \
  && grep -Fx 'geninfo_unexecuted_blocks = 1' /etc/lcovrc \
@@ -179,6 +184,10 @@ ENV CC=clang \
 RUN groupadd --gid 10001 iccdev-ci \
  && useradd --uid 10001 --gid 10001 --home-dir /workspace --create-home --shell /bin/bash --no-log-init iccdev-ci
 
+RUN install -d -m 0755 /usr/share/doc/iccdev
+
+COPY --chmod=0644 LICENSE.md /usr/share/doc/iccdev/copyright
+COPY --chmod=0644 Build/Cmake/Packaging/THIRD-PARTY-NOTICES.md /usr/share/doc/iccdev/THIRD-PARTY-NOTICES.md
 COPY --chown=iccdev-ci:iccdev-ci .github/ci/requirements /workspace/iccDEV/.github/ci/requirements
 
 RUN python3 -m venv /opt/iccdev-spectral-preview \
@@ -319,6 +328,8 @@ RUN python3 -m venv /opt/iccdev-mcp \
       /opt/iccdev-mcp/bin/pip* \
       /opt/iccdev-mcp/lib/python*/site-packages/pip \
       /opt/iccdev-mcp/lib/python*/site-packages/pip-*.dist-info
+
+ARG GIT_COMMIT=unknown
 
 USER 10001:10001
 WORKDIR /workspace/iccDEV

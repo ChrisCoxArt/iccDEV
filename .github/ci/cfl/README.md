@@ -1,15 +1,12 @@
 # CFL Smoke Fuzzing
 
-This directory contains the maintainer-owned CFL smoke entry point for the
-current AFL/CFL onboarding branch. It covers the core iccDEV command-line
-surfaces and the public profile-visualization model:
+This directory contains the local CFL smoke entry point: six command-line
+wrappers and eight in-process targets that exercise iccDEV library surfaces.
 
-The CFL smoke harnesses are experimental maintainer validation scaffolding.
-They are registered for manual or reusable workflow use from `master` and
-integration branches; they are not a mandatory CI quality gate and they do not
-replace normal source-level regression tests. Findings from these harnesses
-should be promoted only after replay with an existing iccDEV tool and a durable
-input artifact.
+The six command-line wrappers are local exploratory checks. The eight
+in-process targets also run in the official ClusterFuzzLite workflow. Neither
+replaces source-level regression tests. Promote findings only after replay
+with an existing iccDEV tool and a durable input artifact.
 
 - `dump`: `iccDumpProfile input.icc ALL`
 - `toxml`: `iccToXml input.icc output.xml`
@@ -29,7 +26,8 @@ input artifact.
 - `jsonparse`: parses a JSON buffer and drives
   `CIccProfileJson::ParseJson()` and validation
 - `connectconfig`: drives the public IccConnect `fromJson()`/`toJson()`
-  round-trip paths for top-level and nested configuration objects without
+  round-trip paths for top-level and nested configuration objects in reset and
+  non-reset modes, including a bounded set of later array elements, without
   launching a tool or opening a configured path
 - `pawgreport`: calls the purpose-built `AssessPawgFromMemory()` and
   `PawgCompressionVerdict()` assessment seams
@@ -75,6 +73,9 @@ targets receive only the matching
 tracked seed family from `.github/ci/test-data/`, plus a format-specific
 dictionary and options file. `connectconfig` has a schema-shaped seed and a
 dedicated configuration dictionary rather than relying on profile-JSON tokens.
+Focused seeds preserve current image options and later nested array entries,
+and the runner's `max_len` remains the single input-length policy for the
+harness.
 The address-sanitizer prune job uses `!cancelled()` after configuration so one
 real finding does not indefinitely starve corpus maintenance while cancellation
 still stops cleanup. An optional manual input builds all targets with the coverage
@@ -84,10 +85,12 @@ sanitizer. After pruning, only a separate cleanup job receives `actions: write`;
 it preserves the newest same-run corpus for each of the eight exact target
 names and deletes only the superseded duplicates from that run.
 
-Local validation uses an OSS-Fuzz checkout:
+Local validation uses an OSS-Fuzz checkout. Give the external source directory
+a lowercase basename because the helper derives its Docker repository name
+from that basename, and Docker rejects uppercase repository names:
 
 ```bash
-iccdev_source=/path/to/iccDEV
+iccdev_source=/path/to/iccdev-clean-source
 source_sha="$(git -C "$iccdev_source" rev-parse HEAD)"
 source_digest="$("$iccdev_source/.github/scripts/iccdev-cfl-source-digest.sh" "$iccdev_source")"
 python3 infra/helper.py build_image --external --pull "$iccdev_source"
@@ -111,9 +114,6 @@ the bundled libc++ runtime, and the exact #2687 input is replayed before the
 targets are accepted. This prevents uninstrumented standard-library or XML
 dependency writes from leaving poisoned shadow state and being misattributed
 to iccDEV.
-See `docs/issue-2687-msan-runtime.md` for the report and producer-consumer
-contract.
-
 Manual workflow dispatch accepts a whole-number `fuzz_minutes` input from 2
 through 45 as the budget for each selected target group and sanitizer pair.
 The smoke mode therefore consumes one two-minute `address`/`core` fuzz budget
@@ -127,10 +127,9 @@ All CFL modes require a matching Clang C/C++ pair at major version 21 or 22.
 The local builder prefers 22, falls back to 21, and rejects older or mismatched
 compilers. The pinned ClusterFuzzLite builder currently supplies Clang 22.
 
-Apply the local CFL patch stack before configuring iccDEV with `--patches`.
-The
-`ci-cfl-smoke` workflow applies `.github/ci/fuzz-patches/cfl` by default so
-patch branches test local fixes before they are promoted to source PRs:
+The local builder runs unpatched by default. Use `--patches` to apply
+`.github/ci/fuzz-patches/cfl` before configuring iccDEV; the official
+`ci-clusterfuzzlite` workflow defaults to patched mode:
 
 ```bash
 .github/ci/cfl/build.sh --patches --seconds 30

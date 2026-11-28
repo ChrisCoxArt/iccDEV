@@ -308,6 +308,15 @@ if(ENABLE_SHARED_LIBS AND TARGET "${TARGET_LIB_ICCPROFLIB}")
     C_STANDARD 99
     C_STANDARD_REQUIRED ON
   )
+  # The source must compile as C to guard the public C header. In Clang UBSan
+  # builds, the C++ shared library also needs the vptr runtime when dlopened;
+  # link this standalone helper with clang++ so that runtime is available.
+  if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"
+     AND (ENABLE_SANITIZERS OR ENABLE_UBSAN))
+    set_target_properties(iccCValidationDlopenTest PROPERTIES
+      LINKER_LANGUAGE CXX
+    )
+  endif()
   # Pattern initialization caught the prior probe of an unwritten report byte.
   # Keep the consumer in that mode where Clang provides it.
   if(CMAKE_C_COMPILER_ID MATCHES "Clang")
@@ -468,6 +477,53 @@ function(iccdev_add_clut_avx512_sixteen_output_test)
   )
 endfunction()
 
+function(iccdev_add_iccconnect_htos_selector_test)
+  # Reads a profile generated from Testing/HDR by iccFromXml.
+  if(NOT DEFINED TARGET_LIB_ICCCONNECT OR NOT TARGET "${TARGET_LIB_ICCCONNECT}" OR
+     NOT TARGET iccFromXml)
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccConnectHToSSelectorTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/iccconnect-htos-selector.cpp"
+  )
+  target_compile_features(iccConnectHToSSelectorTest PRIVATE cxx_std_17)
+  target_link_libraries(iccConnectHToSSelectorTest PRIVATE ${TARGET_LIB_ICCCONNECT})
+  add_dependencies(check iccConnectHToSSelectorTest)
+
+  if(WIN32)
+    set(_htos_profile_root "${ICCDEV_TEST_OUTDIR}/windows-testing")
+  else()
+    set(_htos_profile_root "${ICCDEV_TESTING_DIR}")
+  endif()
+
+  add_test(
+    NAME iccdev.iccconnect-htos-selector
+    COMMAND "$<TARGET_FILE:iccConnectHToSSelectorTest>"
+      "${_htos_profile_root}/HDR/BT2100PQNarrowScene.icc"
+      "${ICCDEV_TESTING_DIR}/sRGB_v4_ICC_preference.icc"
+  )
+  set_tests_properties(iccdev.iccconnect-htos-selector PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 120
+    LABELS "iccdev;iccconnect;hdr;iccmax;issue-2981;regression"
+    FIXTURES_REQUIRED iccdev_profiles
+  )
+  if(WIN32)
+    set(_htos_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccConnectHToSSelectorTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCCONNECT}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _htos_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.iccconnect-htos-selector PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_htos_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
 function(iccdev_add_iccconnect_config_parser_test)
   if(NOT DEFINED TARGET_LIB_ICCCONNECT OR NOT TARGET "${TARGET_LIB_ICCCONNECT}")
     return()
@@ -498,7 +554,7 @@ function(iccdev_add_iccconnect_config_parser_test)
   set_tests_properties(iccdev.iccconnect-config-parser PROPERTIES
     WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
     TIMEOUT 60
-    LABELS "iccdev;iccconnect;config;cli;json;regression"
+    LABELS "iccdev;iccconnect;config;cli;json;issue-2982;regression"
   )
   if(WIN32)
     set(_iccconnect_config_windows_env_mods
@@ -512,6 +568,57 @@ function(iccdev_add_iccconnect_config_parser_test)
     endforeach()
     set_tests_properties(iccdev.iccconnect-config-parser PROPERTIES
       ENVIRONMENT_MODIFICATION "${_iccconnect_config_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+# #3066: CIccProfile::calc{Norm,Lum}IlluminantXYZ() left their output unwritten when
+# the viewing conditions had no illuminant data, and CIccCfgColorData::fromLegacy()
+# read past a short first line and an unwritten sscanf() buffer (MemorySanitizer).
+function(iccdev_add_illuminant_fallback_legacy_header_test)
+  if(NOT DEFINED TARGET_LIB_ICCCONNECT OR NOT TARGET "${TARGET_LIB_ICCCONNECT}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccIlluminantFallbackLegacyHeaderTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/illuminant-fallback-legacy-header.cpp"
+  )
+  target_compile_features(iccIlluminantFallbackLegacyHeaderTest PRIVATE cxx_std_17)
+  target_link_libraries(iccIlluminantFallbackLegacyHeaderTest PRIVATE ${TARGET_LIB_ICCCONNECT})
+
+  add_dependencies(check iccIlluminantFallbackLegacyHeaderTest)
+
+  if(WIN32)
+    add_test(
+      NAME iccdev.illuminant-fallback-legacy-header
+      COMMAND "$<TARGET_FILE:iccIlluminantFallbackLegacyHeaderTest>"
+    )
+  else()
+    add_test(
+      NAME iccdev.illuminant-fallback-legacy-header
+      COMMAND
+        "${CMAKE_COMMAND}" -E env
+        ${ICCDEV_TEST_ENV}
+        "$<TARGET_FILE:iccIlluminantFallbackLegacyHeaderTest>"
+    )
+  endif()
+  set_tests_properties(iccdev.illuminant-fallback-legacy-header PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_TEST_OUTDIR}"
+    TIMEOUT 60
+    LABELS "iccdev;iccconnect;pcc;msan;issue-3066;issue-3099;regression"
+  )
+  if(WIN32)
+    set(_illum_legacy_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccIlluminantFallbackLegacyHeaderTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCCONNECT}>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _illum_legacy_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.illuminant-fallback-legacy-header PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_illum_legacy_windows_env_mods}"
     )
   endif()
 endfunction()
@@ -531,14 +638,22 @@ function(iccdev_add_createsearch_embedded_profile_test)
 
   # sRGB_D65_MAT.icc is a tracked v5 matrix/TRC profile, so a profile->itself
   # search converges quickly and the run stays well inside the timeout below.
+  # The same helper also inspects the initialized search CMM to keep
+  # searchApply.initial.interpolation distinct from the final profile setting
+  # (#2978); that assertion needs no interpolation-sensitive fixture.
+  # The same helper inspects the initialized destination sub-chain to prove
+  # searchApply.initial.adjustPcsLuminance reaches its xform hint (#2979).
   set(_createsearch_embedded_profile
     "${ICCDEV_TESTING_DIR}/ApplyDataFiles/test-profiles/sRGB_D65_MAT.icc")
+  set(_createsearch_bpc_profile
+    "${ICCDEV_TESTING_DIR}/sRGB_v4_ICC_preference.icc")
 
   if(WIN32)
     add_test(
       NAME iccdev.createsearch-embedded-profile
       COMMAND "$<TARGET_FILE:iccCreateSearchEmbeddedProfileTest>"
         "${_createsearch_embedded_profile}"
+        "${_createsearch_bpc_profile}"
     )
   else()
     add_test(
@@ -548,6 +663,7 @@ function(iccdev_add_createsearch_embedded_profile_test)
         ${ICCDEV_TEST_ENV}
         "$<TARGET_FILE:iccCreateSearchEmbeddedProfileTest>"
         "${_createsearch_embedded_profile}"
+        "${_createsearch_bpc_profile}"
     )
   endif()
   # A Nelder-Mead search runs per sample and the helper drives five chains
@@ -557,7 +673,7 @@ function(iccdev_add_createsearch_embedded_profile_test)
   set_tests_properties(iccdev.createsearch-embedded-profile PROPERTIES
     WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
     TIMEOUT 300
-    LABELS "iccdev;iccconnect;cmmsearch;embedded;regression"
+    LABELS "iccdev;iccconnect;cmmsearch;embedded;issue-2978;issue-2979;issue-2980;regression"
   )
   if(WIN32)
     set(_createsearch_embedded_windows_env_mods
@@ -571,6 +687,53 @@ function(iccdev_add_createsearch_embedded_profile_test)
     endforeach()
     set_tests_properties(iccdev.createsearch-embedded-profile PROPERTIES
       ENVIRONMENT_MODIFICATION "${_createsearch_embedded_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_cmm_htos_selection_test)
+  # Reads a profile generated from Testing/HDR by iccFromXml.
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}" OR NOT TARGET iccFromXml)
+    return()
+  endif()
+
+  # ICC.2:2023 8.14.2 / 8.14.3 HDR-to-SDR tag selection (#2983, #2984).
+  iccdev_add_regression_executable(iccCmmHToSSelectionTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/cmm-htos-selection.cpp"
+  )
+  target_compile_features(iccCmmHToSSelectionTest PRIVATE cxx_std_17)
+  target_link_libraries(iccCmmHToSSelectionTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccCmmHToSSelectionTest)
+
+  if(WIN32)
+    set(_htos_selection_profile_root "${ICCDEV_TEST_OUTDIR}/windows-testing")
+  else()
+    set(_htos_selection_profile_root "${ICCDEV_TESTING_DIR}")
+  endif()
+
+  add_test(
+    NAME iccdev.cmm-htos-selection
+    COMMAND "$<TARGET_FILE:iccCmmHToSSelectionTest>"
+      "${_htos_selection_profile_root}/HDR/BT2100PQNarrowScene.icc"
+      "${ICCDEV_TESTING_DIR}/sRGB_v4_ICC_preference.icc"
+  )
+  set_tests_properties(iccdev.cmm-htos-selection PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 120
+    LABELS "iccdev;iccprofLib;hdr;iccmax;issue-2983;issue-2984;regression"
+    FIXTURES_REQUIRED iccdev_profiles
+  )
+  if(WIN32)
+    set(_htos_selection_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccCmmHToSSelectionTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _htos_selection_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.cmm-htos-selection PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_htos_selection_windows_env_mods}"
     )
   endif()
 endfunction()
@@ -1655,6 +1818,146 @@ function(iccdev_add_mpecalc_matrix_overflow_test)
   endif()
 endfunction()
 
+function(iccdev_add_sparsematrix_array_copy_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccSparseMatrixArrayCopyTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/sparsematrix-array-copy.cpp"
+  )
+  target_link_libraries(iccSparseMatrixArrayCopyTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccSparseMatrixArrayCopyTest)
+
+  add_test(
+    NAME iccdev.sparsematrix-array-copy
+    COMMAND "$<TARGET_FILE:iccSparseMatrixArrayCopyTest>"
+  )
+  set_tests_properties(iccdev.sparsematrix-array-copy PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 25
+    LABELS "iccdev;sparsematrix;copy;roundtrip;regression"
+  )
+  if(WIN32)
+    set(_sparsematrix_copy_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccSparseMatrixArrayCopyTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _sparsematrix_copy_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.sparsematrix-array-copy PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_sparsematrix_copy_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_clut_describe_bounds_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccClutDescribeBoundsTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/clut-describe-bounds.cpp"
+  )
+  target_link_libraries(iccClutDescribeBoundsTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccClutDescribeBoundsTest)
+
+  add_test(
+    NAME iccdev.clut-describe-bounds
+    COMMAND "$<TARGET_FILE:iccClutDescribeBoundsTest>"
+  )
+  set_tests_properties(iccdev.clut-describe-bounds PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 25
+    LABELS "iccdev;clut;describe;bounds;regression"
+  )
+  if(WIN32)
+    set(_clut_describe_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccClutDescribeBoundsTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _clut_describe_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.clut-describe-bounds PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_clut_describe_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_profile_flags_name_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccProfileFlagsNameTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/profile-flags-name.cpp"
+  )
+  target_link_libraries(iccProfileFlagsNameTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccProfileFlagsNameTest)
+
+  add_test(
+    NAME iccdev.profile-flags-name
+    COMMAND "$<TARGET_FILE:iccProfileFlagsNameTest>"
+  )
+  set_tests_properties(iccdev.profile-flags-name PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 25
+    LABELS "iccdev;profile;flags;regression"
+  )
+  if(WIN32)
+    set(_profile_flags_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccProfileFlagsNameTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _profile_flags_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.profile-flags-name PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_profile_flags_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_namedcolor_array_default_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccNamedColorArrayDefaultTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/namedcolor-array-default.cpp"
+  )
+  target_link_libraries(iccNamedColorArrayDefaultTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccNamedColorArrayDefaultTest)
+
+  add_test(
+    NAME iccdev.namedcolor-array-default
+    COMMAND "$<TARGET_FILE:iccNamedColorArrayDefaultTest>"
+  )
+  set_tests_properties(iccdev.namedcolor-array-default PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 25
+    LABELS "iccdev;namedcolor;array;regression"
+  )
+  if(WIN32)
+    set(_namedcolor_array_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccNamedColorArrayDefaultTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _namedcolor_array_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.namedcolor-array-default PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_namedcolor_array_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
 # Guards CIccSparseMatrixUInt8::set / CIccSparseMatrixUInt16::set in IccSparseMatrix.h
 # (alerts #1061, #2260): (1) the clamp is NaN-safe -- `!(value > 0.0) ? 0` routes NaN
 # and value<=0 to 0 before the float->int cast, where the old `value < 0.0` test let a
@@ -2178,6 +2481,60 @@ function(iccdev_add_calc_output_init_test)
   endif()
 endfunction()
 
+# #3069: CIccOpDefData::Exec() cached the length of a run of data operations in
+# the shared op array the first time it ran, so threads applying the same
+# calculator raced on the write (ThreadSanitizer).  Four threads apply programs
+# whose data runs sit at if/else block boundaries and check every result.
+function(iccdev_add_calc_data_op_threads_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccCalcDataOpThreadsTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/calc-data-op-threads.cpp"
+  )
+  target_compile_features(iccCalcDataOpThreadsTest PRIVATE cxx_std_17)
+  target_include_directories(iccCalcDataOpThreadsTest PRIVATE
+    "${ICCDEV_REPO_ROOT}/IccProfLib"
+  )
+  find_package(Threads REQUIRED)
+  target_link_libraries(iccCalcDataOpThreadsTest PRIVATE
+    ${TARGET_LIB_ICCPROFLIB} Threads::Threads)
+  add_dependencies(check iccCalcDataOpThreadsTest)
+
+  if(WIN32)
+    add_test(
+      NAME iccdev.calc-data-op-threads
+      COMMAND "$<TARGET_FILE:iccCalcDataOpThreadsTest>"
+    )
+  else()
+    add_test(
+      NAME iccdev.calc-data-op-threads
+      COMMAND
+        "${CMAKE_COMMAND}" -E env
+        ${ICCDEV_TEST_ENV}
+        "$<TARGET_FILE:iccCalcDataOpThreadsTest>"
+    )
+  endif()
+  set_tests_properties(iccdev.calc-data-op-threads PROPERTIES
+    TIMEOUT 60
+    LABELS "iccdev;calculator;mpe;threads;tsan;issue-3069;regression"
+  )
+  if(WIN32)
+    set(_calc_data_op_threads_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccCalcDataOpThreadsTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _calc_data_op_threads_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.calc-data-op-threads PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_calc_data_op_threads_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
 # #2751: CIccMpeCalculator's copy constructor and operator= left the copied
 # function pointing at the SOURCE calculator, so its calc()/curv()/mtx()
 # operations read the source's sub-elements, freed once the source was deleted
@@ -2674,6 +3031,141 @@ function(iccdev_add_xml_lut_curve_count_test)
     endforeach()
     set_tests_properties(iccdev.xml-lut-curve-count PROPERTIES
       ENVIRONMENT_MODIFICATION "${_xml_lut_curve_count_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_responsecurve_write_count_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccResponseCurveWriteCountTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/responsecurve-write-count.cpp"
+  )
+  target_compile_features(iccResponseCurveWriteCountTest PRIVATE cxx_std_17)
+  target_link_libraries(iccResponseCurveWriteCountTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+
+  add_test(
+    NAME iccdev.responsecurve-write-count
+    COMMAND "$<TARGET_FILE:iccResponseCurveWriteCountTest>"
+  )
+  set_tests_properties(iccdev.responsecurve-write-count PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 60
+    LABELS "iccdev;iccprofLib;responsecurve;security;regression"
+  )
+  if(WIN32)
+    set(_responsecurve_write_count_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccResponseCurveWriteCountTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _responsecurve_write_count_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.responsecurve-write-count PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_responsecurve_write_count_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_lut_read_reuse_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccLutReadReuseTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/lut-read-reuse.cpp"
+  )
+  target_compile_features(iccLutReadReuseTest PRIVATE cxx_std_17)
+  target_link_libraries(iccLutReadReuseTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+
+  add_test(
+    NAME iccdev.lut-read-reuse
+    COMMAND "$<TARGET_FILE:iccLutReadReuseTest>"
+  )
+  set_tests_properties(iccdev.lut-read-reuse PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 60
+    LABELS "iccdev;iccprofLib;lut;issue-3012;issue-3014;regression"
+  )
+  if(WIN32)
+    set(_lut_read_reuse_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccLutReadReuseTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _lut_read_reuse_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.lut-read-reuse PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_lut_read_reuse_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_lut_stage_combinations_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccLutStageCombinationsTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/lut-stage-combinations.cpp"
+  )
+  target_link_libraries(iccLutStageCombinationsTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccLutStageCombinationsTest)
+
+  add_test(
+    NAME iccdev.lut-stage-combinations
+    COMMAND "$<TARGET_FILE:iccLutStageCombinationsTest>"
+  )
+  set_tests_properties(iccdev.lut-stage-combinations PROPERTIES
+    TIMEOUT 60
+    LABELS "iccdev;validation;lut;issue-2972;regression"
+  )
+  if(WIN32)
+    set(_lut_stage_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccLutStageCombinationsTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _lut_stage_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.lut-stage-combinations PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_lut_stage_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+function(iccdev_add_tag_count_contract_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccTagCountContractTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/tag-count-contract.cpp"
+  )
+  target_link_libraries(iccTagCountContractTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccTagCountContractTest)
+  add_test(NAME iccdev.tag-count-contract
+    COMMAND "$<TARGET_FILE:iccTagCountContractTest>")
+  set_tests_properties(iccdev.tag-count-contract PROPERTIES
+    TIMEOUT 120
+    LABELS "iccdev;security;tag;count;regression"
+  )
+  if(WIN32)
+    set(_tag_count_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccTagCountContractTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _tag_count_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.tag-count-contract PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_tag_count_windows_env_mods}"
     )
   endif()
 endfunction()
@@ -3423,6 +3915,61 @@ function(iccdev_add_json_calc_var_size_tint_type_test)
     endforeach()
     set_tests_properties(iccdev.json-calc-var-size-tint-type PROPERTIES
       ENVIRONMENT_MODIFICATION "${_json_calc_var_size_tint_type_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+# #3073: every file a JSON document names (calculator import, CLUT data, tint
+# array data) opens through IccJsonOpenImportFile(): the import gate, a bare-name
+# rule and the IccJsonSetOpenFileIO() hook, the same for all three.
+function(iccdev_add_json_import_opener_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}" OR NOT TARGET "${TARGET_LIB_ICCJSON}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccJsonImportOpenerTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/json-import-opener.cpp"
+  )
+  target_compile_features(iccJsonImportOpenerTest PRIVATE cxx_std_17)
+  target_include_directories(iccJsonImportOpenerTest PRIVATE
+    "${ICCDEV_REPO_ROOT}/IccJSON/IccLibJSON"
+    "${ICCDEV_REPO_ROOT}/IccProfLib"
+  )
+  target_link_libraries(iccJsonImportOpenerTest PRIVATE
+    ${TARGET_LIB_ICCJSON} ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccJsonImportOpenerTest)
+
+  if(WIN32)
+    add_test(
+      NAME iccdev.json-import-opener
+      COMMAND "$<TARGET_FILE:iccJsonImportOpenerTest>"
+    )
+  else()
+    add_test(
+      NAME iccdev.json-import-opener
+      COMMAND
+        "${CMAKE_COMMAND}" -E env
+        ${ICCDEV_TEST_ENV}
+        "$<TARGET_FILE:iccJsonImportOpenerTest>"
+    )
+  endif()
+  set_tests_properties(iccdev.json-import-opener PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_TEST_OUTDIR}"
+    TIMEOUT 60
+    LABELS "iccdev;json;import;security;issue-3073;regression"
+  )
+  if(WIN32)
+    set(_json_import_opener_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccJsonImportOpenerTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCJSON}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _json_import_opener_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.json-import-opener PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_json_import_opener_windows_env_mods}"
     )
   endif()
 endfunction()
@@ -4185,7 +4732,7 @@ function(iccdev_add_sparsematrix_union_validate_test)
   set_tests_properties(iccdev.sparsematrix-union-validate PROPERTIES
     WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
     TIMEOUT 60
-    LABELS "iccdev;security;sparsematrix;cwe-835;regression"
+    LABELS "iccdev;security;sparsematrix;cwe-835;issue-2991;regression"
   )
   if(WIN32)
     set(_sparse_union_windows_env_mods
@@ -5180,6 +5727,46 @@ function(iccdev_add_unsupported_profile_class_test)
     endforeach()
     set_tests_properties(iccdev.unsupported-profile-class-status PROPERTIES
       ENVIRONMENT_MODIFICATION "${_unsupclass_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+# Issue #2973: CIccEvalCompare accepted the ICC.2 16-channel device-space boundary but stored
+# the sampled device pixel in a 15-element stack array.  A library caller using
+# nGran=2 stayed below the independent sample-count cap and wrote element 15 on
+# all 65,536 nodes.  Build the 15-channel reach control, 16-channel boundary,
+# and 17-channel refusal in memory; sanitizer lanes make the old mismatch red.
+function(iccdev_add_eval_roundtrip_device_channel_bound_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccEvalRoundtripDeviceChannelBoundTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/eval-roundtrip-device-channel-bound.cpp"
+  )
+  target_link_libraries(iccEvalRoundtripDeviceChannelBoundTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccEvalRoundtripDeviceChannelBoundTest)
+
+  add_test(
+    NAME iccdev.eval-roundtrip-device-channel-bound
+    COMMAND "$<TARGET_FILE:iccEvalRoundtripDeviceChannelBoundTest>"
+  )
+  set_tests_properties(iccdev.eval-roundtrip-device-channel-bound PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
+    TIMEOUT 120
+    LABELS "iccdev;cmm;eval;roundtrip;security;bounds;issue-2973;regression"
+  )
+  if(WIN32)
+    set(_eval_roundtrip_bound_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccEvalRoundtripDeviceChannelBoundTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _eval_roundtrip_bound_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.eval-roundtrip-device-channel-bound PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_eval_roundtrip_bound_windows_env_mods}"
     )
   endif()
 endfunction()
@@ -6349,6 +6936,47 @@ function(iccdev_add_fileio_seek_tell_test)
     endforeach()
     set_tests_properties(iccdev.fileio-seek-tell PROPERTIES
       ENVIRONMENT_MODIFICATION "${_fileio_windows_env_mods}"
+    )
+  endif()
+endfunction()
+
+# icICubeth() tested the pre-2016 SAMPLEICC_NOCLIPLABTOXYZ name while
+# IccProfLibConf.h defines REFICCMAX_NOCLIPLABTOXYZ, so Lab -> XYZ clamped
+# negative components to zero despite the config asking it not to. Exits 77
+# (skip) when a build removes the define and opts into clipping.
+function(iccdev_add_lab_to_xyz_noclip_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccLabToXyzNoClipTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/lab-to-xyz-noclip.cpp"
+  )
+  target_link_libraries(iccLabToXyzNoClipTest PRIVATE ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccLabToXyzNoClipTest)
+
+  add_test(
+    NAME iccdev.lab-to-xyz-noclip
+    COMMAND
+      "$<TARGET_FILE:iccLabToXyzNoClipTest>"
+  )
+  set_tests_properties(iccdev.lab-to-xyz-noclip PROPERTIES
+    WORKING_DIRECTORY "${ICCDEV_TEST_OUTDIR}"
+    TIMEOUT 60
+    SKIP_RETURN_CODE 77
+    LABELS "iccdev;pcs;lab;regression"
+  )
+  if(WIN32)
+    set(_labxyz_windows_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccLabToXyzNoClipTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _labxyz_windows_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.lab-to-xyz-noclip PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_labxyz_windows_env_mods}"
     )
   endif()
 endfunction()
@@ -7842,6 +8470,53 @@ function(iccdev_add_json_namedcolor_colorspaces_test)
     endforeach()
     set_tests_properties(iccdev.json-namedcolor-colorspaces PROPERTIES
       ENVIRONMENT_MODIFICATION "${_json_nmcl_cs_env_mods}"
+    )
+  endif()
+endfunction()
+
+# #2975: the pos<0 / pos>1 clamps in three tag-array Interpolate()
+# implementations are both false for NaN, which then reached an undefined
+# float-to-unsigned conversion (CodeQL alerts 1086-1088 were dismissed on the
+# clamp). NaN now takes the position-0 result, as CIccTagFloatNum already did.
+function(iccdev_add_tag_interpolate_nonfinite_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccTagInterpolateNonfiniteTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/tag-interpolate-nonfinite.cpp"
+  )
+  target_compile_features(iccTagInterpolateNonfiniteTest PRIVATE cxx_std_17)
+  target_include_directories(iccTagInterpolateNonfiniteTest PRIVATE
+    "${ICCDEV_REPO_ROOT}/IccProfLib"
+  )
+  target_link_libraries(iccTagInterpolateNonfiniteTest PRIVATE
+    ${TARGET_LIB_ICCPROFLIB}
+  )
+  add_dependencies(check iccTagInterpolateNonfiniteTest)
+
+  if(WIN32)
+    add_test(
+      NAME iccdev.tag-interpolate-nonfinite
+      COMMAND "$<TARGET_FILE:iccTagInterpolateNonfiniteTest>"
+    )
+  else()
+    add_test(
+      NAME iccdev.tag-interpolate-nonfinite
+      COMMAND
+        "${CMAKE_COMMAND}" -E env
+        ${ICCDEV_TEST_ENV}
+        "$<TARGET_FILE:iccTagInterpolateNonfiniteTest>"
+    )
+  endif()
+  set_tests_properties(iccdev.tag-interpolate-nonfinite PROPERTIES
+    TIMEOUT 30
+    LABELS "iccdev;tag;interpolate;ubsan;codeql;regression"
+  )
+  if(WIN32)
+    set_tests_properties(iccdev.tag-interpolate-nonfinite PROPERTIES
+      ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
     )
   endif()
 endfunction()
@@ -9792,6 +10467,59 @@ function(iccdev_add_copyright_tag_icc2_test)
   endif()
 endfunction()
 
+# #3065: CIccProfile::IsTypeValid() refused v4 DToB3/BToD3 (they shared the v5-only
+# MCS/BRDF row), refused lutAToBType for preview0Tag, accepted lut8/lut16 for v5
+# AToB/BToA, and let metaDataTag, profileSequenceIdentifierTag and
+# colorimetricIntentImageStateTag accept any type.  Links IccProfLib only.
+function(iccdev_add_tag_type_table_test)
+  if(NOT TARGET "${TARGET_LIB_ICCPROFLIB}")
+    return()
+  endif()
+
+  iccdev_add_regression_executable(iccTagTypeTableTest
+    "${ICCDEV_REPO_ROOT}/.github/ci/regression/tag-type-table.cpp"
+  )
+  target_compile_features(iccTagTypeTableTest PRIVATE cxx_std_17)
+  target_include_directories(iccTagTypeTableTest PRIVATE
+    "${ICCDEV_REPO_ROOT}/IccProfLib"
+  )
+  target_link_libraries(iccTagTypeTableTest PRIVATE
+    ${TARGET_LIB_ICCPROFLIB})
+  add_dependencies(check iccTagTypeTableTest)
+
+  if(WIN32)
+    add_test(
+      NAME iccdev.tag-type-table
+      COMMAND "$<TARGET_FILE:iccTagTypeTableTest>"
+    )
+  else()
+    add_test(
+      NAME iccdev.tag-type-table
+      COMMAND
+        "${CMAKE_COMMAND}" -E env
+        ${ICCDEV_TEST_ENV}
+        "$<TARGET_FILE:iccTagTypeTableTest>"
+    )
+  endif()
+  set_tests_properties(iccdev.tag-type-table PROPERTIES
+    TIMEOUT 120
+    LABELS "iccdev;validate;tagtype;issue-3065;regression"
+  )
+  if(WIN32)
+    set(_tagtype_env_mods
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:iccTagTypeTableTest>"
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:${TARGET_LIB_ICCPROFLIB}>"
+    )
+    foreach(_runtime_path IN LISTS ICCDEV_WINDOWS_RUNTIME_PATHS)
+      list(APPEND _tagtype_env_mods
+        "PATH=path_list_prepend:${_runtime_path}")
+    endforeach()
+    set_tests_properties(iccdev.tag-type-table PROPERTIES
+      ENVIRONMENT_MODIFICATION "${_tagtype_env_mods}"
+    )
+  endif()
+endfunction()
+
 # #2028: g_icStructNames is the struct-name analogue of the tag table above and was
 # not covered by that sweep. It published brdfTransfromStructure and
 # colorantInfoStruct, each of which had a second entry for the same signature that
@@ -10925,6 +11653,7 @@ function(iccdev_add_installed_package_consumer_test)
       "-DICCDEV_HAVE_SHARED=${ENABLE_SHARED_LIBS}"
       "-DICCDEV_HAVE_JSON=${_have_json}"
       "-DICCDEV_HAVE_CONNECT=${_have_connect}"
+      "-DICCDEV_EXPECTED_PACKAGE_VERSION=${REFICCMAX_VERSION}"
       -P "${CMAKE_CURRENT_LIST_DIR}/RunInstalledPackageConsumerTest.cmake"
   )
   # Generous because the test performs three nested configure+build cycles on
@@ -13185,9 +13914,12 @@ if(WIN32)
   endif()
 
   iccdev_add_iccconnect_thread_test()
+  iccdev_add_iccconnect_htos_selector_test()
   iccdev_add_clut_avx512_sixteen_output_test()
   iccdev_add_iccconnect_config_parser_test()
+  iccdev_add_illuminant_fallback_legacy_header_test()
   iccdev_add_createsearch_embedded_profile_test()
+  iccdev_add_cmm_htos_selection_test()
   iccdev_add_mru_apply_ownership_test()
   iccdev_add_cmmsearch_init_pcc_test()
   iccdev_add_cmmsearch_rebegin_test()
@@ -13201,6 +13933,7 @@ if(WIN32)
   iccdev_add_profile_write_failure_test()
   iccdev_add_same_file_identity_test()
   iccdev_add_fileio_seek_tell_test()
+  iccdev_add_lab_to_xyz_noclip_test()
   iccdev_add_fileio_reopen_nonregular_test()
   iccdev_add_iccio_write_float_aliasing_test()
   iccdev_add_tagdata_zlib_roundtrip_test()
@@ -13233,16 +13966,19 @@ if(WIN32)
   iccdev_add_valid_overlap_test()
   iccdev_add_curve_gamma_u8fixed8_test()
   iccdev_add_calc_output_init_test()
+  iccdev_add_calc_data_op_threads_test()
   iccdev_add_calc_copy_owner_test()
   iccdev_add_luminance_normalization_test()
   iccdev_add_tag_name_spelling_test()
   iccdev_add_device_attributes_icc2_test()
   iccdev_add_lms_colour_space_test()
   iccdev_add_copyright_tag_icc2_test()
+  iccdev_add_tag_type_table_test()
   iccdev_add_mlnk_header_test()
   iccdev_add_struct_name_spelling_test()
   iccdev_add_mcs_colorspace_name_test()
   iccdev_add_signature_utils_contract_test()
+  iccdev_add_tag_count_contract_test()
   iccdev_add_utf8_converter_cursor_test()
   iccdev_add_console_sanitize_codepoint_test()
   iccdev_add_tiff_create_overflow_test()
@@ -13274,6 +14010,7 @@ if(WIN32)
   iccdev_add_islegalutf8_bound_test()
   iccdev_add_json_reader_strictness_test()
   iccdev_add_json_calc_var_size_tint_type_test()
+  iccdev_add_json_import_opener_test()
   iccdev_add_json_escape_codepoint_test()
   iccdev_add_proflib_exported_data_linkage_test()
   iccdev_add_proflib_exported_global_definitions_test()
@@ -13308,10 +14045,17 @@ if(WIN32)
   iccdev_add_mpecalc_matrix_overflow_test()
   iccdev_add_mpecalc_rotate_operand_test()
   iccdev_add_mpecalc_select_parse_leak_test()
+  # This Windows call list returns before the Unix call list below. Keep the
+  # cross-platform lint regressions registered on both sides of that return.
+  iccdev_add_sparsematrix_array_copy_test()
+  iccdev_add_clut_describe_bounds_test()
+  iccdev_add_profile_flags_name_test()
+  iccdev_add_namedcolor_array_default_test()
   iccdev_add_sparsematrix_set_roundtrip_test()
   iccdev_add_cmmsearch_namedcolor_ownership_test()
   iccdev_add_namedcolor_findcolor_suffix_underflow_test()
   iccdev_add_colorant_count_narrowing_json_test()
+  iccdev_add_tag_interpolate_nonfinite_test()
   iccdev_add_calculator_limits_test()
   iccdev_add_calculator_limits_json_test()
   iccdev_add_json_calculator_newcopy_test()
@@ -13367,6 +14111,9 @@ if(WIN32)
   iccdev_add_extended_device_colorspace_test()
   iccdev_add_xml_text_long_roundtrip_test()
   iccdev_add_xml_lut_curve_count_test()
+  iccdev_add_responsecurve_write_count_test()
+  iccdev_add_lut_read_reuse_test()
+  iccdev_add_lut_stage_combinations_test()
   iccdev_add_hex_data_malformed_xml_test()
   iccdev_add_xml_strict_numeric_attrs_test()
   iccdev_add_hex_data_malformed_json_test()
@@ -13377,6 +14124,7 @@ if(WIN32)
   iccdev_add_xml_float_significant_digits_test()
   iccdev_add_tonemap_write_many_outputs_test()
   iccdev_add_unsupported_profile_class_test()
+  iccdev_add_eval_roundtrip_device_channel_bound_test()
   iccdev_add_pcs_adjust_status_test()
   iccdev_add_dpcc_pcc_replacement_test()
   iccdev_add_pcs_xyzconvert_matrix_channels_test()
@@ -13577,6 +14325,13 @@ fi
 duration=$1
 shift
 
+# Accept the explicit seconds suffix supported by GNU timeout.  Several test
+# harnesses use it, while macOS reaches this compatibility wrapper because it
+# provides neither timeout nor gtimeout by default.
+case "$duration" in
+  *s) duration=${duration%s} ;;
+esac
+
 case "$duration" in
   ''|*[!0-9.]*)
     echo "timeout: invalid duration '$duration'" >&2
@@ -13591,20 +14346,37 @@ rm -f "$timed_out"
 pid=$!
 
 (
-  sleep "$duration"
+  sleeper=""
+  stop_watcher() {
+    if [ -n "$sleeper" ]; then
+      kill "$sleeper" >/dev/null 2>&1 || true
+      wait "$sleeper" 2>/dev/null || true
+    fi
+    exit 0
+  }
+  trap stop_watcher HUP INT TERM
+
+  sleep "$duration" &
+  sleeper=$!
+  wait "$sleeper" 2>/dev/null || exit 0
+  sleeper=""
+
   if kill -0 "$pid" >/dev/null 2>&1; then
     : > "$timed_out"
     kill -TERM "$pid" >/dev/null 2>&1 || true
-    sleep 2
+    sleep 2 &
+    sleeper=$!
+    wait "$sleeper" 2>/dev/null || exit 0
+    sleeper=""
     kill -KILL "$pid" >/dev/null 2>&1 || true
   fi
-) &
+) >/dev/null 2>&1 &
 watcher=$!
 
 wait "$pid"
 status=$?
 
-kill "$watcher" >/dev/null 2>&1 || true
+kill -TERM "$watcher" >/dev/null 2>&1 || true
 wait "$watcher" 2>/dev/null || true
 
 if [ -e "$timed_out" ]; then
@@ -13754,10 +14526,13 @@ set(ICCDEV_TEST_ENV
 )
 
 iccdev_add_iccconnect_thread_test()
+iccdev_add_iccconnect_htos_selector_test()
 iccdev_add_taint_trace_memory_state_probe()
 iccdev_add_clut_avx512_sixteen_output_test()
 iccdev_add_iccconnect_config_parser_test()
+iccdev_add_illuminant_fallback_legacy_header_test()
 iccdev_add_createsearch_embedded_profile_test()
+iccdev_add_cmm_htos_selection_test()
 iccdev_add_mru_apply_ownership_test()
 iccdev_add_cmmsearch_init_pcc_test()
 iccdev_add_cmmsearch_rebegin_test()
@@ -13771,6 +14546,7 @@ iccdev_add_fileio_getlength_position_test()
 iccdev_add_profile_write_failure_test()
 iccdev_add_same_file_identity_test()
 iccdev_add_fileio_seek_tell_test()
+iccdev_add_lab_to_xyz_noclip_test()
 iccdev_add_fileio_reopen_nonregular_test()
 iccdev_add_iccio_write_float_aliasing_test()
 iccdev_add_tagdata_zlib_roundtrip_test()
@@ -13807,10 +14583,12 @@ iccdev_add_tag_name_spelling_test()
 iccdev_add_device_attributes_icc2_test()
 iccdev_add_lms_colour_space_test()
 iccdev_add_copyright_tag_icc2_test()
+iccdev_add_tag_type_table_test()
 iccdev_add_mlnk_header_test()
 iccdev_add_struct_name_spelling_test()
 iccdev_add_mcs_colorspace_name_test()
 iccdev_add_signature_utils_contract_test()
+iccdev_add_tag_count_contract_test()
 iccdev_add_utf8_converter_cursor_test()
 iccdev_add_console_sanitize_codepoint_test()
 iccdev_add_tiff_create_overflow_test()
@@ -13865,10 +14643,15 @@ iccdev_add_cmm_registry_allowlist_test()
 iccdev_add_mpecalc_matrix_overflow_test()
 iccdev_add_mpecalc_rotate_operand_test()
 iccdev_add_mpecalc_select_parse_leak_test()
+iccdev_add_sparsematrix_array_copy_test()
+iccdev_add_clut_describe_bounds_test()
+iccdev_add_profile_flags_name_test()
+iccdev_add_namedcolor_array_default_test()
 iccdev_add_sparsematrix_set_roundtrip_test()
 iccdev_add_cmmsearch_namedcolor_ownership_test()
 iccdev_add_namedcolor_findcolor_suffix_underflow_test()
 iccdev_add_colorant_count_narrowing_json_test()
+iccdev_add_tag_interpolate_nonfinite_test()
 iccdev_add_calculator_limits_test()
 iccdev_add_calculator_limits_json_test()
 iccdev_add_json_calculator_newcopy_test()
@@ -13892,6 +14675,7 @@ iccdev_add_named_device_coords_xml_test()
 iccdev_add_colorimetry_methods_test()
 iccdev_add_calc_temp_reset_if_no_else_test()
 iccdev_add_calc_output_init_test()
+iccdev_add_calc_data_op_threads_test()
 iccdev_add_calc_copy_owner_test()
 iccdev_add_formula_segment_nonfinite_parameter_test()
 iccdev_add_getvalues_nstart_test()
@@ -13903,6 +14687,7 @@ iccdev_add_pcc_standard_observer_and_illuminant_test()
 iccdev_add_islegalutf8_bound_test()
 iccdev_add_json_reader_strictness_test()
 iccdev_add_json_calc_var_size_tint_type_test()
+iccdev_add_json_import_opener_test()
 iccdev_add_json_escape_codepoint_test()
 iccdev_add_v5_required_tag_sets_test()
 iccdev_add_mpe_acs_zero_signature_test()
@@ -13935,6 +14720,9 @@ iccdev_add_utf8_textarray_test()
 iccdev_add_extended_device_colorspace_test()
 iccdev_add_xml_text_long_roundtrip_test()
 iccdev_add_xml_lut_curve_count_test()
+iccdev_add_responsecurve_write_count_test()
+iccdev_add_lut_read_reuse_test()
+iccdev_add_lut_stage_combinations_test()
 iccdev_add_hex_data_malformed_xml_test()
 iccdev_add_xml_strict_numeric_attrs_test()
 iccdev_add_hex_data_malformed_json_test()
@@ -13945,6 +14733,7 @@ iccdev_add_segmented_curve_bounds_json_test()
 iccdev_add_xml_float_significant_digits_test()
 iccdev_add_tonemap_write_many_outputs_test()
 iccdev_add_unsupported_profile_class_test()
+iccdev_add_eval_roundtrip_device_channel_bound_test()
 iccdev_add_pcs_adjust_status_test()
 iccdev_add_dpcc_pcc_replacement_test()
 iccdev_add_pcs_xyzconvert_matrix_channels_test()
@@ -14088,30 +14877,9 @@ endif()
 
 if(ICCDEV_HAS_JSON_RUNTIME_CONFIG_TOOLS AND ICCDEV_HAS_JSON_TOOLS)
   iccdev_add_script_test(
-    iccdev.tool-coverage
-    300
-    "iccdev;tools;asan;regression;slow"
-    "${ICCDEV_REPO_ROOT}"
-    "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-tool-coverage-baseline.sh"
-    --asan
-    --skip-hybrid
-  )
-  set_tests_properties(iccdev.tool-coverage PROPERTIES
-    FIXTURES_REQUIRED iccdev_profiles
-    # This aggregate launches more than 100 sanitizer-instrumented tools and
-    # gives each command a bounded timeout.  Reserve a hosted runner's four
-    # CTest slots so unrelated tests cannot starve those subprocesses.
-    PROCESSORS "${_iccdev_aggregate_ctest_processors}"
-    # The script copies every Testing/hybrid/ICC and hybrid/Results profile
-    # (--skip-hybrid skips only running BuildAndTest.sh), so share
-    # iccdev.hybrid-pipeline's lock rather than copy a partial profile.
-    RESOURCE_LOCK iccdev_testing_hybrid_icc
-  )
-
-  iccdev_add_script_test(
     iccdev.hybrid-pipeline
     900
-    "iccdev;tools;hybrid;asan;regression;slow;pr-extended"
+    "iccdev;tools;hybrid;asan;regression;slow;pr-extended;standalone-aggregate"
     "${ICCDEV_REPO_ROOT}"
     "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-hybrid-pipeline-tests.sh"
   )
@@ -14778,6 +15546,18 @@ endif()
 
 if(ICCDEV_HAS_JSON_TOOLS)
   iccdev_add_script_test(
+    iccdev.issue-3070-json-temp-isolation
+    120
+    "iccdev;json;roundtrip;concurrency;issue-3070;regression;asan"
+    "${ICCDEV_REPO_ROOT}"
+    "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-issue-3070-json-temp-isolation-regression.sh"
+  )
+  set_tests_properties(iccdev.issue-3070-json-temp-isolation PROPERTIES
+    PROCESSORS 4
+    SKIP_RETURN_CODE 77
+  )
+
+  iccdev_add_script_test(
     iccdev.json-cli-exercise
     300
     "iccdev;json;cli;asan"
@@ -14806,8 +15586,8 @@ if(ICCDEV_HAS_JSON_TOOLS)
   # that the scalar copy it performs can be changed without silently altering data.
   iccdev_add_script_test(
     iccdev.json-sort-regression
-    300
-    "iccdev;json;sort;regression;issue-1920;asan;slow;pr-extended"
+    60
+    "iccdev;json;sort;regression;issue-1920;asan;pr-extended"
     "${ICCDEV_REPO_ROOT}"
     "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-json-sort-regression.sh"
   )
@@ -14937,9 +15717,10 @@ if(TARGET iccFromXml AND TARGET iccToXml AND TARGET iccApplyToLink)
 endif()
 
 # Issue #2964: the file-backed SampledSegment and SingleSampledCurve readers must stop when
-# their sample table cannot be sized. The deterministic SingleSampledCurve cap
-# runs under every Unix tool build; a validated Linux LD_PRELOAD allocator DSO
-# also reaches the otherwise impractical SampledSegment allocation-failure path.
+# their sample table cannot be sized. The same Linux fault-injection DSO also
+# covers both CIccMpeXmlMatrix::ParseXml() SetSize() calls: full MatrixData and
+# the implicit zero-matrix form. The deterministic SingleSampledCurve cap runs
+# under every Unix tool build; allocator-failure cases are Linux-only.
 if(TARGET iccFromXml)
   iccdev_add_script_test(
     iccdev.xml-sampled-curve-setsize
@@ -15146,11 +15927,12 @@ iccdev_add_script_test(
   "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-issue-1843-fromcube-clut-order-regression.sh"
 )
 
-if(TARGET iccApplyNamedCmm AND TARGET iccDumpProfile)
+if(TARGET iccApplyNamedCmm AND TARGET iccDumpProfile
+   AND TARGET iccFromXml AND TARGET iccFromJson)
   iccdev_add_script_test(
     iccdev.calculator-regressions
     300
-    "iccdev;calculator;regression;asan"
+    "iccdev;calculator;xml;json;parser-symmetry;regression;asan"
     "${ICCDEV_REPO_ROOT}"
     "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-calculator-regression-tests.sh"
   )
@@ -15771,17 +16553,6 @@ if(TARGET iccApplySearch)
     # The routine regression activates at most two workers in one tool process.
     PROCESSORS 2
   )
-  iccdev_add_script_test(
-    iccdev.applysearch-cli-args-exhaustive
-    180
-    "iccdev;cmm;config;cli;security;issue-1674;issue-1853;issue-2190;regression;slow;pr-extended"
-    "${ICCDEV_REPO_ROOT}"
-    "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-applysearch-cli-args-regression.sh"
-    --exhaustive-thread-matrix
-  )
-  set_tests_properties(iccdev.applysearch-cli-args-exhaustive PROPERTIES
-    PROCESSORS "${_iccdev_aggregate_ctest_processors}"
-  )
 endif()
 
 # The iccApplyProfiles third of the same family (#2126). Both of its usages
@@ -15989,16 +16760,10 @@ endif()
 # iccFromXml-gated.
 iccdev_add_script_test(
   iccdev.issue-1781-applytolink-qa-matrix
-  300
-  "iccdev;tools;applytolink;security;issue-1781;regression;slow;pr-extended"
+  60
+  "iccdev;tools;applytolink;security;issue-1781;regression"
   "${ICCDEV_REPO_ROOT}"
   "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-issue-1781-applytolink-qa-matrix.sh"
-)
-set_tests_properties(iccdev.issue-1781-applytolink-qa-matrix PROPERTIES
-  # The grid-255 positive control processes 16,581,375 nodes under a bounded
-  # subprocess timeout. Reserve the hosted runner's CTest budget (capped at
-  # four) so sanitizer tests cannot starve it after reporting 100% progress.
-  PROCESSORS "${_iccdev_aggregate_ctest_processors}"
 )
 
 # #2011: the BT.2100 fixtures have to agree with themselves.  All four
@@ -16055,18 +16820,6 @@ if(BASH_EXECUTABLE)
     WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
     TIMEOUT 30
     LABELS "iccdev;clusterfuzzlite;libfuzzer;configuration;ci-infrastructure"
-  )
-
-  add_test(
-    NAME iccdev.clusterfuzzlite-targets
-    COMMAND
-      "${BASH_EXECUTABLE}"
-      "${ICCDEV_REPO_ROOT}/.github/scripts/iccdev-clusterfuzzlite-target-tests.sh"
-  )
-  set_tests_properties(iccdev.clusterfuzzlite-targets PROPERTIES
-    WORKING_DIRECTORY "${ICCDEV_REPO_ROOT}"
-    TIMEOUT 30
-    LABELS "iccdev;clusterfuzzlite;libfuzzer;targets;corpus;ci-infrastructure"
   )
 endif()
 

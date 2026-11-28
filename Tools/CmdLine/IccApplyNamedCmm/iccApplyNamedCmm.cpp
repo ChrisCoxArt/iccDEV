@@ -278,7 +278,8 @@ void Usage(FILE* stream)
   fprintf(stream, "    100 + Intent - Spectral Only\n");
   fprintf(stream, "    +1000 - Use Luminance based PCS adjustment\n");
   fprintf(stream, "   +10000 - Use V5 sub-profile if present\n");
-  fprintf(stream, "  +100000 - Use HToS tag if present\n");
+  fprintf(stream, "  +100000 - Use HDR-to-SDR (H2Sx) tag if indicated (default;\n");
+  fprintf(stream, "            \"useHToS\": false in a -cfg file turns it off)\n");
   fprintf(stream, " +1000000 - NamedColor over black (icSigNmclSpectralOverBlackMbr 'spcb')\n");
   fprintf(stream, " +2000000 - NamedColor over gray  (icSigNmclSpectralOverGrayMbr 'spcg')\n");
   // The two overprint codes read as additive flags, and #2190 was filed by a
@@ -565,28 +566,28 @@ int main(int argc, const char* argv[])
     }
 
     if (!exportFile.empty()) {
+      json cfgJson;
+      json applyJson, profilesJson;
+
+      cfgApply.toJson(applyJson);
+
+      if (bExportData) {
+        json dataJson;
+        cfgData.toJson(dataJson);
+        cfgJson["colorData"] = dataJson;
+
+        applyJson["srcFile"] = nullptr;
+        applyJson["srcType"] = "colorData";
+      }
+
+      cfgJson["dataFiles"] = applyJson;
+
+      cfgProfiles.toJson(profilesJson);
+      cfgJson["profileSequence"] = profilesJson;
+
+      std::string jsonText = cfgJson.dump(1);
       FILE* f = icOpenWriteTextFile(exportFile.c_str());
       if (f) {
-        json cfgJson;
-        json applyJson, profilesJson;
-
-        cfgApply.toJson(applyJson);
-
-        if (bExportData) {
-          json dataJson;
-          cfgData.toJson(dataJson);
-          cfgJson["colorData"] = dataJson;
-
-          applyJson["srcFile"] = nullptr;
-          applyJson["srcType"] = "colorData";
-        }
-
-        cfgJson["dataFiles"] = applyJson;
-
-        cfgProfiles.toJson(profilesJson);
-        cfgJson["profileSequence"] = profilesJson;
-
-        std::string jsonText = cfgJson.dump(1);
         size_t n = fwrite(jsonText.c_str(), 1, jsonText.size(), f);
         if (n != jsonText.size()) {
           printf("Error writing json config file '%s'\n", icSanitizeConsoleText(exportFile.c_str()).c_str());
@@ -745,7 +746,25 @@ int main(int argc, const char* argv[])
   //Get and validate the destination color space from the CMM.
   icColorSpaceSignature DestspaceSig = pNamedCmm->GetDestSpace();
   int nDestSamples = icGetSpaceSamples(DestspaceSig);
-  
+
+  //The destination mirror of the source remap above: when the last profile is
+  //applied in the output direction its 'XYZ '/'Lab ' values are device data,
+  //whose encoding the profile defines, not PCS-encoded data. The CMM reports
+  //the PCS signature, but the last xform's GetDstSpace() already names it
+  //icSigDevXYZData/icSigDevLabData. Without this FromInternalEncoding()
+  //applied icXyzFromPcs to device XYZ, doubling it (65535/32768).
+  //
+  //A preview xform is also built with bInput false, so its GetDstSpace()
+  //names the device space although it writes the PCS; keep the PCS encoding
+  //there. The data file still records the 'XYZ '/'Lab ' signature.
+  icColorSpaceSignature DestEncodeSig = DestspaceSig;
+  if (IsSpacePCS(DestspaceSig) && !cfgProfiles.m_profiles.empty() &&
+      cfgProfiles.m_profiles.back()->m_transform != icXformLutPreview) {
+    icColorSpaceSignature lastXformDest = pNamedCmm->GetLastXformDest();
+    if (lastXformDest == icSigDevXYZData || lastXformDest == icSigDevLabData)
+      DestEncodeSig = lastXformDest;
+  }
+
   //Allocate pixel buffers for performing encoding transformations
   char DestNameBuf[256];
   CIccPixelBuf SrcPixel(nSrcSamples+16), DestPixel(nDestSamples+16), Pixel(icIntMax(nSrcSamples, nDestSamples)+16);
@@ -758,6 +777,16 @@ int main(int argc, const char* argv[])
   if(DestspaceSig==icSigNamedData)
     destEncoding = icEncodeValue;
   outData.m_encoding = destEncoding;
+
+  //The remapped signature meets FromInternalEncoding()'s device default: arm,
+  //which clips float and percent to 0.0-1.0 whenever bClip. These are the
+  //three encodings the source remap leaves unclipped (#2150), so the
+  //destination leaves them unclipped too and stays readable as a source.
+  bool bDestClip = true;
+  if (DestEncodeSig != DestspaceSig &&
+      (destEncoding == icEncodeFloat || destEncoding == icEncodeUnitFloat ||
+       destEncoding == icEncodePercent))
+    bDestClip = false;
 
   outData.m_srcSpace = SrcspaceSig;
 
@@ -810,7 +839,7 @@ int main(int argc, const char* argv[])
               return EXIT_FAILURE;
             }
 
-            if(CIccCmm::FromInternalEncoding(DestspaceSig, destEncoding, DestPixel, DestPixel, destEncoding!=icEncodeFloat)) {
+            if(CIccCmm::FromInternalEncoding(DestEncodeSig, destEncoding, DestPixel, DestPixel, bDestClip && destEncoding!=icEncodeFloat)) {
               printf("Invalid final data encoding\n");
               return EXIT_FAILURE;
             }
@@ -869,7 +898,7 @@ int main(int argc, const char* argv[])
               printf("Profile application failed.\n");
               return EXIT_FAILURE;
             }
-            if(CIccCmm::FromInternalEncoding(DestspaceSig, destEncoding, DestPixel, DestPixel)) {
+            if(CIccCmm::FromInternalEncoding(DestEncodeSig, destEncoding, DestPixel, DestPixel, bDestClip)) {
               printf("Invalid final data encoding\n");
               return EXIT_FAILURE;
             }

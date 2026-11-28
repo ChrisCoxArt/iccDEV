@@ -1,7 +1,8 @@
 ###############################################################
 # Copyright (c) 2026 International Color Consortium
 #
-# Intent: PR Risk & Security Analysis
+# Intent: Opt-in Linux/Windows risk inventory with the shared preflight policy
+#         gate; complements automatic preflight rather than replacing it.
 #
 # Last Updated: 2026-04-05 23:46:16 UTC by David Hoyt
 #
@@ -58,6 +59,7 @@ on:
         description: 'What to analyze'
         required: true
         type: choice
+        default: 'Current branch workflows'
         options:
           - 'Current branch workflows'
           - 'Specific PR number'
@@ -82,12 +84,12 @@ on:
           - 'MEDIUM'
           - 'HIGH'
           - 'CRITICAL'
-        default: 'INFO'
+        default: 'HIGH'
       fail_on_findings:
         description: 'Fail on blocking governance findings'
         required: false
         type: boolean
-        default: false
+        default: true
       run_windows_audit:
         description: 'Run the PowerShell-specific workflow audit'
         required: false
@@ -99,7 +101,7 @@ concurrency:
     pr-risk-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
     inputs.analysis_target || 'Current branch workflows' }}-${{
     inputs.pr_number || 'none' }}-${{ inputs.git_ref || 'none' }}-${{
-    inputs.severity_threshold || 'INFO' }}
+    inputs.severity_threshold || 'HIGH' }}
   cancel-in-progress: true
 
 env:
@@ -120,7 +122,7 @@ jobs:
     env:
       ANALYSIS_TARGET: ${{ github.event.pull_request.number && 'Pull request' || inputs.analysis_target || 'Current branch workflows' }}
       PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
-      GIT_REF: ${{ github.event.pull_request.head.sha || inputs.git_ref || github.ref }}
+      GIT_REF: ${{ github.event.pull_request.head.sha || inputs.analysis_target == 'Specific git ref' && inputs.git_ref || github.sha }}
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
       SEVERITY_THRESHOLD: ${{ inputs.severity_threshold || 'HIGH' }}
       FAIL_ON_FINDINGS: ${{ github.event_name == 'pull_request' && 'true' || inputs.fail_on_findings && 'true' || 'false' }}
@@ -144,7 +146,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # preflight: allow-codeql-actions reason=manual-readonly-target-checkout
-          ref: ${{ github.event.pull_request.head.sha || inputs.analysis_target == 'Specific git ref' && inputs.git_ref || github.ref }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.analysis_target == 'Specific git ref' && inputs.git_ref || github.sha }}
           path: target
           fetch-depth: 0
           persist-credentials: false
@@ -405,7 +407,7 @@ jobs:
           fi
           echo "" >> "$RISK_REPORT_PATH"
 
-      - name: "1b. Absolute Cache Policy Audit"
+      - name: "1b. Immutable Download Cache Policy Audit"
         if: always()
         env:
           BASH_ENV: /dev/null
@@ -432,9 +434,9 @@ jobs:
             sanitize_line() { escape_html "$1"; }
           fi
 
-          echo "## 1b. Absolute Cache Policy Audit" >> "$RISK_REPORT_PATH"
+          echo "## 1b. Immutable Download Cache Policy Audit" >> "$RISK_REPORT_PATH"
           echo "" >> "$RISK_REPORT_PATH"
-          echo "Actions cache and mutable build cache are banned for all workflows." >> "$RISK_REPORT_PATH"
+          echo "Only exact-key, checksum-addressed immutable download archives are allowed." >> "$RISK_REPORT_PATH"
           echo "" >> "$RISK_REPORT_PATH"
 
           mapfile -t workflow_files < <(
@@ -442,13 +444,13 @@ jobs:
               \( -name '*.yml' -o -name '*.yaml' \) | sort
           )
           if [ "${#workflow_files[@]}" -eq 0 ]; then
-            echo "[HIGH] Absolute cache policy violation: no workflow files found" >> "$RISK_REPORT_PATH"
+            echo "[HIGH] Cache policy violation: no workflow files found" >> "$RISK_REPORT_PATH"
             exit 1
           fi
 
           cache_policy="$TRUSTED_SCRIPTS/check-workflow-cache-policy.sh"
           if [ ! -x "$cache_policy" ]; then
-            echo "[HIGH] Absolute cache policy violation: cache policy helper missing" >> "$RISK_REPORT_PATH"
+            echo "[HIGH] Cache policy violation: cache policy helper missing" >> "$RISK_REPORT_PATH"
             exit 1
           fi
 
@@ -459,12 +461,12 @@ jobs:
           set -e
 
           if [ "$policy_status" -eq 0 ]; then
-            echo "[OK] No workflow cache primitives detected" >> "$RISK_REPORT_PATH"
+            echo "[OK] Workflow caches satisfy the immutable-download policy" >> "$RISK_REPORT_PATH"
             echo "" >> "$RISK_REPORT_PATH"
             exit 0
           fi
 
-          echo "[HIGH] Absolute cache policy violation detected" >> "$RISK_REPORT_PATH"
+          echo "[HIGH] Cache policy violation detected" >> "$RISK_REPORT_PATH"
           echo "" >> "$RISK_REPORT_PATH"
           echo "<details><summary>Cache policy findings</summary>" >> "$RISK_REPORT_PATH"
           echo "" >> "$RISK_REPORT_PATH"
@@ -1011,6 +1013,39 @@ jobs:
           fi
           echo "" >> "$RISK_REPORT_PATH"
 
+      - name: "Shared Workflow Policy"
+        if: always()
+        env:
+          BASH_ENV: /dev/null
+        # preflight: allow-codeql-actions reason=readonly-target-analysis-checkout
+        run: |
+          set -euo pipefail
+          git config --global credential.helper ""
+          unset GITHUB_TOKEN || true
+          source "$TRUSTED_SCRIPTS/sanitize-sed.sh"
+          policy_log="$(mktemp)"
+          trap 'rm -f "$policy_log"' EXIT
+          policy_help="$("$TRUSTED_SCRIPTS/preflight-safety-checks.sh" --help)"
+          if ! grep -Fq -- '--workflow-risk-only' <<< "$policy_help"; then
+            policy_result="[SKIP] Trusted base lacks shared workflow policy mode"
+          elif PREFLIGHT_SCAN_ROOT="$SCAN_ROOT" \
+            "$TRUSTED_SCRIPTS/preflight-safety-checks.sh" --workflow-risk-only > "$policy_log" 2>&1; then
+            policy_result="[OK] Shared workflow policy check passed"
+          else
+            policy_result="[FAIL] Shared workflow policy check failed"
+          fi
+          cat "$policy_log"
+          {
+            echo "## Shared Workflow Policy"
+            echo ""
+            sanitize_print "$policy_result"
+            printf '\n\n```text\n'
+            while IFS= read -r policy_line; do
+              printf '%s\n' "$(sanitize_code_line "$policy_line")"
+            done < "$policy_log"
+            printf '```\n\n'
+          } >> "$RISK_REPORT_PATH"
+
       - name: "6. Output Sanitization Audit"
         if: always()
         env:
@@ -1227,56 +1262,6 @@ jobs:
             echo "" >> "$RISK_REPORT_PATH"
           fi
 
-          # H-6: workflow cache use is prohibited in every boundary.
-          CACHE_BOUNDARY_GAPS=0
-          while IFS= read -r wf; do
-            wf_base=$(basename "$wf")
-            if [[ "$wf_base" == "ci-pr-risk-security-analysis.yml" ]]; then
-              continue
-            fi
-            findings=$(python3 - "$wf" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          lines = path.read_text(encoding="utf-8").splitlines()
-          findings = []
-
-          def clean(value):
-              return value.strip().strip("'\"").lower()
-
-          for index, line in enumerate(lines, start=1):
-              code = line.split("#", 1)[0]
-              if re.search(r"uses:\s*actions/cache@", code):
-                  findings.append(f"{path.name}:{index}: actions/cache")
-              if re.search(r"uses:\s*msys2/setup-msys2@", code):
-                  window = "\n".join(lines[index:index + 25])
-                  if not re.search(r"(?m)^\s+cache:\s*(false|0|no|off)\s*$", window, re.I):
-                      findings.append(f"{path.name}:{index}: msys2/setup-msys2 cache not disabled")
-              if re.search(r"cache-(from|to):\s*\S|restore-keys:\s*\S|save-always:\s*\S", code):
-                  findings.append(f"{path.name}:{index}: cache input")
-              match = re.search(r"^\s+cache:\s*(\S.*)$", code)
-              if match and clean(match.group(1)) not in {"false", "0", "no", "off"}:
-                  findings.append(f"{path.name}:{index}: cache input")
-
-          print("\n".join(findings))
-          PY
-          )
-            if [[ -n "$findings" ]]; then
-              while IFS= read -r finding; do
-                [[ -n "$finding" ]] || continue
-                CACHE_BOUNDARY_GAPS=$((CACHE_BOUNDARY_GAPS + 1))
-                echo "[HIGH] Workflow cache prohibited: \`$(sanitize_line "$finding")\`" >> "$RISK_REPORT_PATH"
-                echo "" >> "$RISK_REPORT_PATH"
-              done <<< "$findings"
-            fi
-          done < <(find .github/workflows -name '*.yml' -o -name '*.yaml' 2>/dev/null)
-          if [[ $CACHE_BOUNDARY_GAPS -eq 0 ]]; then
-            echo "[OK] No workflow cache use detected" >> "$RISK_REPORT_PATH"
-            echo "" >> "$RISK_REPORT_PATH"
-          fi
-
           # H-7: publish workflows must not consume broad artifact intake.
           PUBLISH_BOUNDARY_GAPS=0
           while IFS= read -r wf; do
@@ -1400,7 +1385,7 @@ jobs:
           echo "Runs pinned zizmor offline against workflow and composite-action definitions." >> "$RISK_REPORT_PATH"
           echo "" >> "$RISK_REPORT_PATH"
 
-          ZIZMOR_VERSION="1.31.1"
+          ZIZMOR_VERSION="1.33.1"
           ZIZMOR_VENV="${RUNNER_TEMP}/zizmor-venv"
           ZIZMOR_JSON="${RUNNER_TEMP}/zizmor-findings.json"
           ZIZMOR_LOG="${RUNNER_TEMP}/zizmor.log"
@@ -2406,6 +2391,7 @@ jobs:
           fi
 
           blocking_patterns=(
+            '^\[FAIL\] Shared workflow policy check failed'
             '^\[CRITICAL\] Found .*injectable expression'
             '^\[CRITICAL\].*Unpinned actions'
             '^\[CRITICAL\].*curl/wget\|bash'
@@ -2420,12 +2406,7 @@ jobs:
             '^\[HIGH\].*workflow_run \+ download-artifact'
             '^\[HIGH\].*[Uu]ntrusted PR artifact upload'
             '^\[HIGH\].*privileged workflow_dispatch publish permissions'
-            '^\[HIGH\].*write credentials with GHA cache'
-            '^\[HIGH\].*release workflow uses broad cache restore keys'
-            '^\[HIGH\].*actions/cache in a publish/write workflow boundary'
-            '^\[HIGH\].*Buildx GHA cache in a publish/write workflow boundary'
-            '^\[HIGH\] Absolute cache policy violation'
-            '^\[HIGH\] Workflow cache prohibited:'
+            '^\[HIGH\] Cache policy violation'
             '^\[HIGH\].*downloads artifacts without an explicit name or pattern'
             '^\[HIGH\].*allows missing release artifacts'
             '^\[HIGH\] GitHub token format assumption'
@@ -2436,6 +2417,10 @@ jobs:
             local finding="$1"
             local cause remediation
             case "$finding" in
+              *"Shared workflow policy check failed"*)
+                cause="The shared preflight workflow policy rejected the target, or its scanner could not complete."
+                remediation="Fix the exact policy diagnostic above and rerun local preflight; static output writes still require the repository annotation."
+                ;;
               *"injectable expression"*)
                 cause="Untrusted GitHub context or matrix data is interpolated directly inside a run block."
                 remediation="Move the expression to an env value and consume the quoted environment variable from shell."
@@ -2484,25 +2469,9 @@ jobs:
                 cause="Manual dispatch can reach write-capable publish permissions without both branch and environment controls."
                 remediation="Require github.ref == refs/heads/master and a protected GitHub environment for publish jobs."
                 ;;
-              *"write credentials with GHA cache"*)
-                cause="A write-capable job shares mutable GitHub Actions cache state without a master-only trust boundary."
-                remediation="Namespace caches by workflow role and restrict write-capable cache producers to master-only jobs."
-                ;;
-              *"release workflow uses broad cache restore keys"*)
-                cause="Release builds can restore cache entries from broader or lower-trust cache namespaces."
-                remediation="Use exact release-specific cache keys with pinned dependency versions and no broad restore prefixes."
-                ;;
-              *"actions/cache in a publish/write workflow boundary"*|*"Buildx GHA cache in a publish/write workflow boundary"*)
-                cause="A publish or write-capable workflow can consume mutable GitHub Actions cache state before producing packages, releases, images, or attestations."
-                remediation="Remove Actions cache and mutable build cache from all workflows; rebuild release inputs from pinned refs and verified checksums."
-                ;;
-              *"Absolute cache policy violation"*)
-                cause="A workflow contains a cache primitive or does not explicitly disable an implicit cache control."
-                remediation="Remove cache primitives and set supported implicit cache toggles such as cache:false, cache-binary:false, or no-cache:true."
-                ;;
-              *"Workflow cache prohibited"*)
-                cause="A workflow can read or write mutable GitHub Actions cache state."
-                remediation="Remove workflow cache use entirely, or explicitly disable cache-capable setup actions with cache: false."
+              *"Cache policy violation"*)
+                cause="A cache is not limited to an exact-key, checksum-addressed immutable archive or crosses a prohibited trust boundary."
+                remediation="Use explicit restore/save actions for one verified archive, save only on trusted events, and keep caches out of publish jobs."
                 ;;
               *"downloads artifacts without an explicit name or pattern"*)
                 cause="A publish workflow can ingest unintended artifacts from the same run."
@@ -2626,6 +2595,7 @@ jobs:
           fi
 
           blocking_patterns=(
+            '^\[FAIL\] Shared workflow policy check failed'
             '^\[CRITICAL\] Found .*injectable expression'
             '^\[CRITICAL\].*Unpinned actions'
             '^\[CRITICAL\].*curl/wget\|bash'
@@ -2640,12 +2610,7 @@ jobs:
             '^\[HIGH\].*workflow_run \+ download-artifact'
             '^\[HIGH\].*[Uu]ntrusted PR artifact upload'
             '^\[HIGH\].*privileged workflow_dispatch publish permissions'
-            '^\[HIGH\].*write credentials with GHA cache'
-            '^\[HIGH\].*release workflow uses broad cache restore keys'
-            '^\[HIGH\].*actions/cache in a publish/write workflow boundary'
-            '^\[HIGH\].*Buildx GHA cache in a publish/write workflow boundary'
-            '^\[HIGH\] Absolute cache policy violation'
-            '^\[HIGH\] Workflow cache prohibited:'
+            '^\[HIGH\] Cache policy violation'
             '^\[HIGH\].*downloads artifacts without an explicit name or pattern'
             '^\[HIGH\].*allows missing release artifacts'
             '^\[HIGH\] GitHub token format assumption'
@@ -2728,7 +2693,7 @@ jobs:
     env:
       ANALYSIS_TARGET: ${{ github.event.pull_request.number && 'Pull request' || inputs.analysis_target || 'Current branch workflows' }}
       PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
-      GIT_REF: ${{ github.event.pull_request.head.sha || inputs.git_ref || github.ref }}
+      GIT_REF: ${{ github.event.pull_request.head.sha || inputs.analysis_target == 'Specific git ref' && inputs.git_ref || github.sha }}
       SEVERITY_THRESHOLD: ${{ inputs.severity_threshold || 'HIGH' }}
       FAIL_ON_FINDINGS: ${{ github.event_name == 'pull_request' && 'true' || inputs.fail_on_findings && 'true' || 'false' }}
       SCAN_ROOT: ${{ github.workspace }}/target
@@ -2753,7 +2718,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # preflight: allow-codeql-actions reason=manual-readonly-target-checkout
-          ref: ${{ github.event.pull_request.head.sha || inputs.analysis_target == 'Specific git ref' && inputs.git_ref || github.ref }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.analysis_target == 'Specific git ref' && inputs.git_ref || github.sha }}
           path: target
           fetch-depth: 0
           persist-credentials: false
@@ -3485,43 +3450,6 @@ jobs:
             $report += "[OK] Privileged workflow_dispatch publish jobs are approved-ref/environment gated"
           }
 
-          # H-6: workflow cache use is prohibited in every boundary.
-          $cacheBoundaryGaps = 0
-          foreach ($wf in $workflows) {
-            if ($wf.Name -eq "ci-pr-risk-security-analysis.yml") { continue }
-            $content = Get-Content $wf.FullName -Raw -ErrorAction SilentlyContinue
-            $lines = @($content -split "`r?`n")
-            for ($i = 0; $i -lt $lines.Count; $i++) {
-              $code = ($lines[$i] -split '#', 2)[0]
-              if ($code -match 'uses:\s*actions/cache@') {
-                $cacheBoundaryGaps++
-                $report += "[HIGH] Workflow cache prohibited: ``$(Sanitize-Line "$($wf.Name):$($i + 1): actions/cache")``"
-              }
-              if ($code -match 'uses:\s*msys2/setup-msys2@') {
-                $end = [Math]::Min($lines.Count - 1, $i + 25)
-                $window = ($lines[$i..$end] -join "`n")
-                if ($window -notmatch '(?m)^\s+cache:\s*(false|0|no|off)\s*$') {
-                  $cacheBoundaryGaps++
-                  $report += "[HIGH] Workflow cache prohibited: ``$(Sanitize-Line "$($wf.Name):$($i + 1): msys2/setup-msys2 cache not disabled")``"
-                }
-              }
-              if ($code -match 'cache-(from|to):\s*\S|restore-keys:\s*\S|save-always:\s*\S') {
-                $cacheBoundaryGaps++
-                $report += "[HIGH] Workflow cache prohibited: ``$(Sanitize-Line "$($wf.Name):$($i + 1): cache input")``"
-              }
-              if ($code -match '^\s+cache:\s*(\S.*)$') {
-                $cacheValue = $Matches[1].Trim().Trim("'`"").ToLowerInvariant()
-                if (@('false', '0', 'no', 'off') -notcontains $cacheValue) {
-                  $cacheBoundaryGaps++
-                  $report += "[HIGH] Workflow cache prohibited: ``$(Sanitize-Line "$($wf.Name):$($i + 1): cache input")``"
-                }
-              }
-            }
-          }
-          if ($cacheBoundaryGaps -eq 0) {
-            $report += "[OK] No workflow cache use detected"
-          }
-
           # H-7: publish workflows must not consume broad artifact intake.
           $publishBoundaryGaps = 0
           foreach ($wf in $workflows) {
@@ -4245,7 +4173,7 @@ jobs:
             '^\[HIGH\].*workflow_run \+ download-artifact',
             '^\[HIGH\].*[Uu]ntrusted PR artifact upload',
             '^\[HIGH\].*privileged workflow_dispatch publish permissions',
-            '^\[HIGH\] Workflow cache prohibited:',
+            '^\[HIGH\] Cache policy violation',
             '^\[HIGH\].*downloads artifacts without an explicit name or pattern',
             '^\[HIGH\].*allows missing release artifacts',
             '^\[HIGH\] GitHub token format assumption'
@@ -4288,9 +4216,9 @@ jobs:
             } elseif ($Finding -like "*privileged workflow_dispatch publish permissions*") {
               $cause = "Manual dispatch can reach write-capable publish permissions without both branch and environment controls."
               $remediation = "Require github.ref == refs/heads/master and a protected GitHub environment for publish jobs."
-            } elseif ($Finding -like "*Workflow cache prohibited*") {
-              $cause = "A workflow can read or write mutable GitHub Actions cache state."
-              $remediation = "Remove workflow cache use entirely, or explicitly disable cache-capable setup actions with cache: false."
+            } elseif ($Finding -like "*Cache policy violation*") {
+              $cause = "A cache is not limited to an exact-key, checksum-addressed immutable archive or crosses a prohibited trust boundary."
+              $remediation = "Use explicit restore/save actions for one verified archive, save only on trusted events, and keep caches out of publish jobs."
             } elseif ($Finding -like "*downloads artifacts without an explicit name or pattern*") {
               $cause = "A publish workflow can ingest unintended artifacts from the same run."
               $remediation = "Download only explicit artifact names or constrained patterns and verify the expected artifact manifest before packaging."
@@ -4411,7 +4339,7 @@ jobs:
             '^\[HIGH\].*workflow_run \+ download-artifact',
             '^\[HIGH\].*[Uu]ntrusted PR artifact upload',
             '^\[HIGH\].*privileged workflow_dispatch publish permissions',
-            '^\[HIGH\] Workflow cache prohibited:',
+            '^\[HIGH\] Cache policy violation',
             '^\[HIGH\].*downloads artifacts without an explicit name or pattern',
             '^\[HIGH\].*allows missing release artifacts',
             '^\[HIGH\] GitHub token format assumption'

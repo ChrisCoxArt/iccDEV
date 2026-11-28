@@ -360,6 +360,18 @@ public:
   virtual const char *GetHintType() const { return "CIccLuminanceMatchingHint"; }
 };
 
+class ICCPROFLIB_API CIccUseHToSHint : public IIccCreateXformHint
+{
+public:
+  CIccUseHToSHint(bool bUseHToS) : m_bUseHToS(bUseHToS) {}
+
+  virtual const char *GetHintType() const { return "CIccUseHToSHint"; }
+  bool UseHToS() const { return m_bUseHToS; }
+
+private:
+  bool m_bUseHToS;
+};
+
 
 
 //forward reference to CIccXform used by CIccApplyXform
@@ -525,8 +537,7 @@ public:
   /// XYZ media-white one, which treats the first three samples of the pixel
   /// as X, Y and Z -- which the first three samples of a spectral vector are
   /// not. A spectral port takes CIccPcsXform's spectral white point
-  /// conversion instead; see
-  /// docs/superpowers/plans/2026-08-26-spectral-pcs-white-point-conversion.md.
+  /// conversion instead.
   ///
   /// Reads m_bSrcSpectralPCS rather than calling the virtual GetSrcSpace()
   /// itself: GetSrcSpace() walks into the profile header, and this predicate
@@ -547,6 +558,7 @@ public:
   virtual bool NeedsDstPcsAdjust() const;
 
   bool LuminanceMatching() { return m_bLuminanceMatching; }
+  bool UseHToS() const { return m_bUseHToS; }
 
   virtual IIccProfileConnectionConditions *GetConnectionConditions() const { return m_pConnectionConditions; }
 
@@ -604,6 +616,7 @@ protected:
   bool m_bAbsToRel;
   icMCSConnectionType m_nMCS;
   bool m_bLuminanceMatching;
+  bool m_bUseHToS;
   
 	// track PCS adjustments
 	IIccAdjustPCSXform* m_pAdjustPCS;

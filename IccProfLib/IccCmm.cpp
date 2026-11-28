@@ -441,6 +441,7 @@ CIccXform::CIccXform()
   m_nInterp = icInterpLinear;
   m_bUseD2BTags = false;
   m_bLuminanceMatching = false;
+  m_bUseHToS = true;
   m_PCSOffset[0] = m_PCSOffset[1] = m_PCSOffset[2] = 0;
 }
 
@@ -1448,6 +1449,7 @@ void CIccXform::SetParams(CIccProfile *pProfile, bool bInput, icRenderingIntent 
   m_bAbsToRel = bAbsToRel;
   m_nMCS = nMCS;
   m_bLuminanceMatching = false;
+  m_bUseHToS = true;
 
   // m_pProfile, m_bInput and m_bUseSpectralPCS above are exactly the fields
   // the base GetSrcSpace()/GetDstSpace() compute from (m_bGamutXform and
@@ -1474,6 +1476,12 @@ void CIccXform::SetParams(CIccProfile *pProfile, bool bInput, icRenderingIntent 
     pHint = pHintManager->GetHint("CIccLuminanceMatchingHint");
     if (pHint) {
       m_bLuminanceMatching = true;
+    }
+
+    pHint = pHintManager->GetHint("CIccUseHToSHint");
+    if (pHint) {
+      CIccUseHToSHint *pHToSHint = (CIccUseHToSHint*)pHint;
+      m_bUseHToS = pHToSHint->UseHToS();
     }
   }
 }
@@ -1598,6 +1606,25 @@ icStatusCMM CIccXform::Begin()
 
   if (bNeedAbsAdjust) {
     if (pCond) {
+      // The result is not checked on purpose. Every in-tree getMediaWhiteXYZ()
+      // writes mediaXYZ, and returns false only when what it wrote is a
+      // fallback: CIccProfile uses its header illuminant when there is no
+      // media white point tag, and CIccCombinedConnectionConditions passes on
+      // the result of the conditions it forwards when it has no viewing
+      // conditions to combine. Refusing on false would refuse profiles without
+      // a media white point tag. The combined conditions used to return false
+      // having written nothing, which left mediaXYZ uninitialised here (#3099).
+      // The interface is exported, so mediaXYZ starts as the header
+      // illuminant, CIccProfile's own fallback, in case another implementation
+      // writes nothing.
+      if (m_pProfile) {
+        mediaXYZ[0] = icFtoD(m_pProfile->m_Header.illuminant.X);
+        mediaXYZ[1] = icFtoD(m_pProfile->m_Header.illuminant.Y);
+        mediaXYZ[2] = icFtoD(m_pProfile->m_Header.illuminant.Z);
+      }
+      else {
+        memcpy(mediaXYZ, icD50XYZ, sizeof(mediaXYZ));
+      }
       pCond->getMediaWhiteXYZ(mediaXYZ);
 
       m_MediaXYZ.X = icDtoF(mediaXYZ[0]);
@@ -3707,7 +3734,8 @@ icStatusCMM CIccPcsXform::pushXYZNormalize(IIccProfileConnectionConditions *pPcc
 
   CIccApplyXform *pApply = tmp.GetNewApply(stat);
   if (pApply) {
-    icFloatNumber xyz[3], normxyz[3], pccxyz[3];
+    icFloatNumber xyz[3] = { 0.0f, 0.0f, 0.0f };
+    icFloatNumber normxyz[3], pccxyz[3];
     
     if (illuminantRange.steps < 3) {
       delete pApply;
@@ -3854,8 +3882,7 @@ icStatusCMM CIccPcsXform::pushSpecToRange(const icSpectralRange &srcRange, const
  *  This is the spectral counterpart of the XYZ media-white adjustment
  *  CIccPcsXform pushes on a colorimetric PCS port, and it replaces that
  *  adjustment at a spectral port entirely -- see
- *  CIccXform::NeedsSrcPcsAdjust() and
- *  docs/superpowers/plans/2026-08-26-spectral-pcs-white-point-conversion.md.
+ *  CIccXform::NeedsSrcPcsAdjust().
  *
  * Args:
  *  pXform       = the xform owning the port being converted.
@@ -8834,8 +8861,21 @@ void CIccXformMpe::SetAppliedCC(IIccProfileConnectionConditions *pPCC)
         }
       }
       else {
-        m_pAppliedPCC = new CIccCombinedConnectionConditions(m_pProfile, pPCC, bReflectance);
-        m_bDeleteAppliedPCC = true;
+        // Reflectance: combine with the PCC's viewing conditions. Without any,
+        // use the PCC as it is, as the non-reflectance branch above does, so
+        // the two branches report the same connection conditions for the same
+        // PCC (#3099). This used to build combined conditions that forwarded
+        // nothing and cached unwritten illuminant and media white values. A
+        // late-binding reflectance element still refuses a PCC without
+        // viewing conditions in its own Begin().
+        if (pPCC->getPccViewingConditions()) {
+          m_pAppliedPCC = new CIccCombinedConnectionConditions(m_pProfile, pPCC, bReflectance);
+          m_bDeleteAppliedPCC = true;
+        }
+        else {
+          m_pAppliedPCC = pPCC;
+          m_bDeleteAppliedPCC = false;
+        }
       }
     }
     else {
@@ -9939,9 +9979,25 @@ icStatusCMM CIccCmm::AddXform(CIccProfile &Profile,
   icStatusCMM stat = AddXform(pProfile, nIntent, nInterp, pPcc, nLutType, bUseD2BxB2DxTags, pHintManager);
   // AddXform took ownership of the profile pointer, or deleted it if there was an error
   
-  if (stat == icCmmStatOk && savedClass != icSigColorEncodingClass)
+  if (stat == icCmmStatOk && savedClass != icSigColorEncodingClass) {
+    // Begin() looks for the HDR-to-SDR tags (ICC.2:2023 7.2.13, 8.14) only
+    // after this copy has let go of the borrowed IO, so read them now.
+    if (pProfile->m_Header.flags & icExtendedRangePCS) {
+      pProfile->FindTag(icSigHToS0Tag);
+      pProfile->FindTag(icSigHToS1Tag);
+      pProfile->FindTag(icSigHToS2Tag);
+      pProfile->FindTag(icSigHToS3Tag);
+    }
+    // A PCS adjustment such as BPC builds transforms from this profile in
+    // Begin() too. Read every tag that can be read; one that cannot is left
+    // for Begin() to report only if the adjustment actually needs it.
+    if (pHintManager && pHintManager->GetHint("CIccCreateAdjustPCSXformHint")) {
+      for (TagEntryList::iterator i = pProfile->m_Tags.begin(); i != pProfile->m_Tags.end(); i++)
+        pProfile->FindTag(*i);
+    }
     pProfile->CopyAttach(nullptr);
-    
+  }
+
   return stat;
 }
 
@@ -10147,15 +10203,25 @@ icStatusCMM CIccCmm::CheckPCSRangeConversions()
 
     for (; next != m_Xforms->end(); last = next, next++) {
       //Add extended PCS to standard PCS conversion as needed
-      if (last->ptr->IsInput() && last->ptr->IsExtendedPCS() && IsSpaceColorimetricPCS(last->ptr->GetDstSpace()) &&
+      if (last->ptr->UseHToS() && last->ptr->IsInput() &&
+        last->ptr->IsExtendedPCS() && IsSpaceColorimetricPCS(last->ptr->GetDstSpace()) &&
         !next->ptr->IsExtendedPCS()) {
         CIccProfile* pProfile = last->ptr->GetProfilePtr();
-        CIccTag* pTag = pProfile->FindTag(icSigHToS0Tag + last->ptr->GetIntent());
-        if (!pTag) {
+        CIccTag* pTag = NULL;
+        if (pProfile->m_Header.deviceClass == icSigAbstractClass) {
+          // ICC.2:2023 8.14.3: an abstract profile uses HdrToSdr0Tag only.
           pTag = pProfile->FindTag(icSigHToS0Tag);
-          if (!pTag) {
+        }
+        else {
+          // ICC.2:2023 8.14.2 and 8.14.7: the tag for the rendering intent,
+          // then HdrToSdr0Tag, HdrToSdr1Tag and HdrToSdr3Tag.
+          pTag = pProfile->FindTag(icSigHToS0Tag + last->ptr->GetIntent());
+          if (!pTag)
+            pTag = pProfile->FindTag(icSigHToS0Tag);
+          if (!pTag)
             pTag = pProfile->FindTag(icSigHToS1Tag);
-          }
+          if (!pTag)
+            pTag = pProfile->FindTag(icSigHToS3Tag);
         }
         //If we find the HToSxTag then create a transform for it and inject it into the transform list
         if (pTag) {
@@ -10649,6 +10715,18 @@ icStatusCMM CIccCmm::ToInternalEncoding(icColorSpaceSignature nSpace, icFloatCol
         switch(nEncode) {
         case icEncodeValue:
           {
+            //Device XYZ and Lab are read back the way FromInternalEncoding()
+            //writes them: XYZ with icXyzToPcs and Lab with icLabToPcs. They
+            //are not CLR spaces, so the check below refused both, and a
+            //3-channel space always took the Lab conversion.
+            if (nSpace == icSigDevXYZData) {
+              icXyzToPcs(pInput);
+              break;
+            }
+            if (nSpace == icSigDevLabData) {
+              icLabToPcs(pInput);
+              break;
+            }
             if (!bCLRspace || nSamples<3) {
               return icCmmStatBadColorEncoding;
             }

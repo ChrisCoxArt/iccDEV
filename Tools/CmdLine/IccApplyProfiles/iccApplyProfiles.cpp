@@ -763,12 +763,10 @@ int main(int argc, const char** argv)
     // rather than advancing argv/argc once more: this is the last use of the
     // argument vector, so the pointer bump that pairs with the count above would be
     // a store no later read could observe (#1958).
-    // Not covered here: a trailing "-ENV:sig value" pair is *counted* as consumed
-    // even when the profile pair it precedes never arrives, so fromArgs() reports
-    // it as used and this comparison cannot see it. That shape pushes a profile
-    // entry with an empty file path, which the embedded-profile branch below then
-    // treats as "-embedded" -- a defect in fromArgs() itself rather than in the
-    // argument count, and so out of scope for this guard.
+    // A trailing "-ENV:sig value" pair is rejected inside fromArgs() because it
+    // has no following transform. That #2140 path and the valid leading-ENV
+    // control are pinned for normal and search sequences by
+    // iccdev.iccconnect-config-parser (#2982).
     if (nArg != argc) {
       printf("Unexpected extra arguments\n");
       return EXIT_FAILURE;
@@ -786,22 +784,22 @@ int main(int argc, const char** argv)
                           cfgConnect.m_bUseSearch ? cfgSearch.m_profiles : cfgProfiles.m_profiles,
                           cfgSearch.m_pccWeights))
         return -1;
+      json cfgJson;
+      json applyJson, connectJson, profilesJson;
+
+      cfgApply.toJson(applyJson);
+      cfgJson["imageFiles"] = applyJson;
+
+      cfgConnect.toJson(connectJson);
+      if (!connectJson.empty())
+        cfgJson["connect"] = connectJson;
+        
+      cfgProfiles.toJson(profilesJson);
+      cfgJson["profileSequence"] = profilesJson;
+
+      std::string jsonText = cfgJson.dump(1);
       FILE* f = OpenWriteTextFile(exportFile);
       if (f) {
-        json cfgJson;
-        json applyJson, connectJson, profilesJson;
-
-        cfgApply.toJson(applyJson);
-        cfgJson["imageFiles"] = applyJson;
-
-        cfgConnect.toJson(connectJson);
-        if (!connectJson.empty())
-          cfgJson["connect"] = connectJson;
-        
-        cfgProfiles.toJson(profilesJson);
-        cfgJson["profileSequence"] = profilesJson;
-
-        std::string jsonText = cfgJson.dump(1);
         if (fwrite(jsonText.c_str(), 1, jsonText.size(), f) != jsonText.size()) {
           printf("Unable to write complete config file '%s'\n", icSanitizeConsoleText(exportFile.c_str()).c_str());
           fclose(f);

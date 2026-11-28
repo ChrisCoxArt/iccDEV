@@ -42,6 +42,7 @@
 #include "IccIoJson.h"
 #include "IccUtil.h"
 #include "IccUtilJson.h"
+#include "IccFileUtil.h"
 #include "IccConvertUTF.h"
 #include "IccSparseMatrix.h"
 #include "IccProfileJson.h"
@@ -2057,6 +2058,13 @@ bool CIccTagJsonResponseCurveSet16::ParseJson(const IccJson &j, std::string &par
   if (!jsonExistsField(j, "ResponseCurves") || !j["ResponseCurves"].is_array())
     return true;
 
+  // ICC.1 Table 73 stores this count in uInt16. Check it before constructing
+  // the list so Write() cannot narrow 65536 entries to zero.
+  if (j["ResponseCurves"].size() > 0xffff) {
+    parseStr += "Too many ResponseCurves in ResponseCurveSet16\n";
+    return false;
+  }
+
   for (const IccJson &jCurve : j["ResponseCurves"]) {
     std::string measUnit;
     jGetString(jCurve, "MeasurementUnit", measUnit);
@@ -2570,20 +2578,6 @@ CIccCLUT *icCLUTFromJson(const IccJson &j, int nIn, int nOut,
       delete pCLUT; return nullptr;
     }
 
-    // Same gate as CIccMpeJsonCalculator::ParseImport: file-based loads
-    // are opt-in. In library/service/WASM contexts, JSON input is
-    // attacker-controlled and arbitrary file paths must be refused.
-    if (!g_IccJsonAllowFileImports) {
-      parseStr += "File loaders disabled; ignored CLUT file '" + filename + "'\n";
-      delete pCLUT; return nullptr;
-    }
-    if (filename.find('/')  != std::string::npos ||
-        filename.find('\\') != std::string::npos ||
-        filename.find("..") != std::string::npos) {
-      parseStr += "Unsafe CLUT file path '" + filename + "'\n";
-      delete pCLUT; return nullptr;
-    }
-
     std::string format   = "text";
     std::string encoding;
     std::string endian   = "big";
@@ -2597,16 +2591,15 @@ CIccCLUT *icCLUTFromJson(const IccJson &j, int nIn, int nOut,
     else if (encoding == "int16") fileType = icConvert16Bit;
     else if (encoding == "float") fileType = icConvertFloat;
 
-    CIccIO *file = IccJsonOpenFileIO(filename.c_str(), "rb");
+    CIccIO *file = IccJsonOpenImportFile(filename, "CLUT", parseStr);
     if (!file) {
-      parseStr += "Error! - File '" + filename + "' not found.\n";
       delete pCLUT; return nullptr;
     }
 
     // Size cap so a multi-GB file doesn't OOM the library.
     static const size_t kMaxClutFileBytes = 64ULL * 1024 * 1024;
     if (file->GetLength() > kMaxClutFileBytes) {
-      parseStr += "CLUT file '" + filename + "' exceeds 64 MB limit\n";
+      parseStr += "CLUT file '" + icSanitizeConsoleText(filename) + "' exceeds 64 MB limit\n";
       delete file; delete pCLUT; return nullptr;
     }
 

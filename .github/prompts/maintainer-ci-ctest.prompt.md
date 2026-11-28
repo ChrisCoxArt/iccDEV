@@ -45,30 +45,41 @@ Choose the smallest gate that proves the behavior:
   those checks pass and PR creation is authorized.
 - `ci-pr-action` full: final PR-head sounding board for merge readiness. It
   builds profiles and a representative CTest corpus across deterministic Unix
-  GCC/Clang Release and Debug, exact
+  GCC/Clang Release and Debug, including macOS Clang Release/LTO and Debug, exact
   GCC 15.2 strict Release LTO, non-sanitized GCC core tool tests, and Windows
   validation. Its tool-test caller excludes `pr-extended` CTests; the reusable
   tool workflow always excludes `ci-infrastructure` and `clusterfuzzlite`
   CTests. It does not substitute for the exhaustive pre-PR matrix or local
   preflight.
 - `ci-pr-action` fast lane: exact GCC 15.2 strict Release LTO plus
-  non-sanitized GCC core tool validation and the latest CTest by default, with
-  Windows opt-in. It does not run Docker verification for a container-surface
-  change.
+  GCC ASAN+UBSAN Release tool validation and the latest CTest by default, with
+  Windows opt-in. Container-surface changes require separate local image
+  validation.
 - `ci-pr-action` auto: default path-scoped selection. Source, build, and test
   changes select the full matrix; documentation-only changes use the constrained
   fast-lane settings. Workflow-only changes keep the core orchestrator at setup
   and finalization while the standalone preflight check remains path-scoped.
   Container-only changes use that security check and local container validation.
-- Rebase safety: `synchronize` runs only `ci-rebase-safety`, which verifies the
-  PR head contains its event base. Dispatch each applicable final lane manually
-  against the rebased PR head; do not restore automatic full-matrix triggers.
-  Keep `Rebase Safety` separate from `PR Summary` so ancestry cannot approve
+- An open same-repository `master`-target PR push or rebase runs
+  `ci-pr-action` fast lane and `ci-rebase-safety`. A trusted completion
+  event refreshes status labels. Verify the current head, `PR Summary`,
+  labels, and merge state before reporting `Merge Ready`. If an automatic
+  run is absent, dispatch the trusted `master` workflow with PR number and
+  exact head SHA, then refresh labels manually. An upper stacked PR with a
+  non-`master` base cannot use PR-number dispatch.
+- Rebase safety verifies that the PR head contains its event base; it does
+  not replace the fast lane or the final full matrix. Dispatch each
+  applicable final lane explicitly against the rebased PR head. Keep
+  `Rebase Safety` separate from `PR Summary` so ancestry cannot approve
   unvalidated source pushes. Manual security audits check all Bash prologues.
 - MATLAB compatibility: `ci-matlab` is manual-dispatch only because its
   multi-platform MEX and container lanes consume scarce runner capacity.
-- Risk analysis: `ci-risk-analysis-gate` is manual-dispatch only; use it for
-  the explicit final Linux and Windows workflow-security audit.
+- Risk analysis: dispatch `ci-pr-risk-security-analysis.yml` directly for the
+  explicit final Linux and Windows workflow-security audit.
+- Cache policy: use only exact-key, checksum-addressed immutable download
+  archives. PR jobs restore only; trusted events may save after verification.
+  Keep compiler output, CTest state, artifacts, releases, and publish jobs
+  uncached, and retain a pilot only after a cold/warm timing comparison.
 - CTest suite: cross-platform tool/profile behavior that belongs in the normal
   local and CI test surface.
 - Focused `.github/scripts/*.sh` regression: reusable Linux regression logic or
@@ -113,7 +124,7 @@ Choose the smallest gate that proves the behavior:
   Package and upload the developer report with `always()` so a failed registry
   scan retains its classifier counters and raw evidence.
 - Container changes require the local canonical-image build and smoke in
-  `docs/regression-container.md`. The Docker PR verification job is disabled.
+  `docs/regression-container.md`.
 - When adding cases inside an existing script-backed suite, document that the
   CTest suite count is unchanged and validate both direct script execution and
   the CTest wrapper.
@@ -140,16 +151,6 @@ cmake -S Build/Cmake -B build -DENABLE_TOOLS=ON -DENABLE_TESTS=ON -DENABLE_WXWID
 cmake --build build --parallel "$(nproc)"
 ctest --test-dir build -N --no-tests=error
 ctest --test-dir build --output-on-failure --no-tests=error
-```
-
-For `.github/scripts/iccdev-tool-coverage-baseline.sh` updates:
-
-```bash
-ICCDEV_TOOLS_DIR=$PWD/build/Tools \
-ICCDEV_TESTING_DIR=$PWD/Testing \
-ICCDEV_TEST_OUTDIR=/tmp/iccdev-tool-output \
-  .github/scripts/iccdev-tool-coverage-baseline.sh --asan --quick
-ctest --test-dir build -R '^iccdev\.tool-coverage$' --output-on-failure
 ```
 
 For `Dockerfile*` updates:
@@ -188,7 +189,7 @@ Workflow YAML:
 
 ```bash
 python3 -c "import yaml; [yaml.safe_load(open(p)) for p in ['.github/workflows/<workflow>.yml']]; print('YAML parse OK')"
-actionlint -no-color .github/workflows/<workflow>.yml
+jactionlint --profile correctness --no-color .github/workflows/<workflow>.yml
 ```
 
 Apple mobile core and simulator smoke on macOS:
@@ -225,7 +226,7 @@ Report:
 
 - Maintainer-owned area changed:
 - Files changed:
-- Expected counts:
+- Scoped fixture or generated-profile counts:
 - Local validation:
 - GitHub runs:
 - Artifacts:

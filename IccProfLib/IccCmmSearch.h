@@ -162,6 +162,13 @@ public:
     IIccProfileConnectionConditions* pPcc,
     icXformLutType nLutType,
     bool bUseD2BxB2DxTags);
+  void SetDstInitProfile(CIccProfile* pProfile,
+    icRenderingIntent nIntent,
+    icXformInterp nInterp,
+    IIccProfileConnectionConditions* pPcc,
+    icXformLutType nLutType,
+    bool bUseD2BxB2DxTags,
+    bool bAdjustPcsLuminance);
 
   //Note ownership of pPCC object is passed to the CMM on success (it will delete these objects)
   icStatusCMM AttachPCC(IIccProfileConnectionConditions* pPCC, icFloatNumber dWeight);
@@ -179,6 +186,18 @@ public:
   virtual icUInt32Number GetNumXforms() const { return m_nAttached; }
 
   virtual void IterateXforms(IXformIterator* /*pIterater*/) const {}
+
+  //The search writes destination-profile device values, but its own m_Xforms
+  //stays empty, so the base version returns the header PCS signature. The
+  //first xform of m_dst_to_mid applies the destination profile in the input
+  //direction, so its source space names how those values are encoded
+  //(icSigDevXYZData/icSigDevLabData for a non-abstract XYZ/Lab profile).
+  virtual icColorSpaceSignature GetLastXformDest()
+  {
+    if (!m_dst_to_mid.empty() && m_dst_to_mid[0])
+      return m_dst_to_mid[0]->GetFirstXformSource();
+    return m_nDestSpace;
+  }
 
 
   // Compute the search cost for SrcPixel through this CMM.
@@ -200,6 +219,8 @@ public:
 
 protected:
 
+  icStatusCMM AddDstInitXform(CIccCmm* pCmm);
+
   int m_nAttached=0;
   bool m_bUsesBounds;
   icFloatNumber m_fOverBoundsCost;
@@ -214,6 +235,9 @@ protected:
   IIccProfileConnectionConditions* m_pSrcPcc = nullptr;
   icXformLutType m_nSrcLutType;
   bool m_bSrcUseD2BxB2DxTags;
+  bool m_bSrcUseHToS = true;
+  bool m_bSrcUseBPC = false;
+  bool m_bSrcAdjustPcsLuminance = false;
 
   CIccProfile* m_pDstProfile=nullptr;
   icRenderingIntent m_nDstIntent;
@@ -221,6 +245,9 @@ protected:
   IIccProfileConnectionConditions* m_pDstPcc = nullptr;
   icXformLutType m_nDstLutType;
   bool m_bDstUseD2BxB2DxTags;
+  bool m_bDstUseHToS = true;
+  bool m_bDstUseBPC = false;
+  bool m_bDstAdjustPcsLuminance = false;
 
   CIccProfile* m_pDstInitProfile = nullptr;
   icRenderingIntent m_nDstInitIntent;
@@ -228,6 +255,7 @@ protected:
   IIccProfileConnectionConditions* m_pDstInitPcc = nullptr;
   icXformLutType m_nDstInitLutType;
   bool m_bDstInitUseD2BxB2DxTags;
+  bool m_bDstInitAdjustPcsLuminance = false;
 
   CIccProfile* m_pMidProfile=nullptr;
   icRenderingIntent m_nMidIntent;
@@ -235,6 +263,9 @@ protected:
   IIccProfileConnectionConditions* m_pMidPcc = nullptr;
   icXformLutType m_nMidLutType;
   bool m_bMidUseD2BxB2DxTags;
+  bool m_bMidUseHToS = true;
+  bool m_bMidUseBPC = false;
+  bool m_bMidAdjustPcsLuminance = false;
 
   CIccCmmPtrArray m_dst_to_mid;
   CIccCmmPtrArray m_src_to_mid;
