@@ -99,24 +99,27 @@ Could thread most of the predictors for CLUT.
 
 NEXT: test on many, many profiles, find best predictors
 
-FUTURE: test LZMA compressor
+FUTURE: test LZMA compressor (should give smaller results than zlib)
+
 FUTURE: ncl2 tag - reorder text and binary data for improved compression
       probably should define as new "nclz" tag
       count colors, count device coords, count pcs coords, prefix string, suffix string,
               names[], device values[], PCS values[]
       compress text and binary separately? Or single stream?
+
 FUTURE: gbd tag (and existing gbd0..3)
+
 FUTURE: D2B, B2D for v5   'mpet' need to find large LUTs
 
 FUTURE: most other large tags are proprietary
-    CXF /zxml - GMacBeth already compressed
-    agfa/data - AGFA, mix of text, int, float
+    CIED/text - GMacBeth, text, aka 'targ' measurements
+    DevD/text - GMacBeth, text, aka 'targ' inks
+    CXF /zxml - GMacBeth already compressed XML - could test recompressing?
+    agfa/data - AGFA, mix of text, int, float binary -- can this be compressed?
     ucmT/ucmT - Canon, looks like a LUT
     DEVD/MSBN - Monaco (now X-Rite), mixed int and float
     DEVS/MSBN - Monaco, huge, mixed, but mostly float
     SAMo  -  ancient SAME, not worth the hassle
-    CIED/text - GMacBeth, text, aka 'targ' measurements
-    DevD/text - GMacBeth, text, aka 'targ' inks
     CL00/Cli3 - Candela (now Pictographics?), compressed or encrypted?
     CL00/CLo4 - Candela, compressed or encrypted?
         same header in both CL00
@@ -9158,7 +9161,9 @@ void processTextTag(CIccProfile * /* pIcc */, CIccTag *tag, const std::string &s
   std::string path(":");
   path += sigDesc;
   std::string report;
-  if (tag->Validate(path, report, NULL) > icValidateWarning) {
+  
+  // allow agfa data to bypass this check
+  if (typeSig != icSigDataType && tag->Validate(path, report, NULL) > icValidateWarning) {
     LogAnError(stderr,"%s: WARNING - text failed validation:\n%s\n", filename.c_str(), report.c_str() );
     description = "text tag";
     return;
@@ -9186,6 +9191,15 @@ void processTextTag(CIccProfile * /* pIcc */, CIccTag *tag, const std::string &s
       CIccTagUtf16Text *data = dynamic_cast<CIccTagUtf16Text*> (tag);
       if (data)
         testText( (uint8_t *)data->GetText(), sigDesc, description, data->Capacity(), 16 );
+      }
+      break;
+
+    case icSigDataType:
+      {     // agfa mixed data tag - doesn't seem to compress well
+            // probably need to know format, and compress segments with different predictors
+      CIccTagData *data = dynamic_cast<CIccTagData*> (tag);
+      if (data)
+        testText( (uint8_t *)data->GetData(), sigDesc, description, data->GetSize(), 8 );
       }
       break;
     
@@ -9522,9 +9536,10 @@ std::string remove_path( const std::string& filename )
 /******************************************************************************/
 
 // third party tags not defined in ICC source
-const uint32_t icSigCIED = 0x43494544;
-const uint32_t icSigDevD = 0x44657644;
-const uint32_t icSigCXF  = 0x43784620;    // 'CxF '
+const uint32_t icSigCIED  = 0x43494544;   // 'CIED'
+const uint32_t icSigDevD  = 0x44657644;   // 'DEVD'
+const uint32_t icSigCXF   = 0x43784620;   // 'CxF '
+const uint32_t icSigAGFA  = 0x61676661;   // 'agfa'
 
 /******************************************************************************/
 
@@ -9604,6 +9619,7 @@ void processProfile( CIccProfile *pIcc, const std::string &basename )
       case icSigCharTargetTag:
       case icSigCIED:
       case icSigDevD:
+      case icSigAGFA:   // afga/data - mixed data, huge - compression questionable without knowing format
         {
         std::string sigDesc = icGetSigStr(buf1, bufSize, sig);
         CIccTag *pTag = pIcc->FindTag(tag); // load if needed
@@ -9627,9 +9643,11 @@ void processProfile( CIccProfile *pIcc, const std::string &basename )
         break;
 
 
-      // CXF - already compressed xml, still huge
+      // CXF/zxml - already compressed xml, still huge
+      // should I try recompressing?
       case icSigCXF:
         break;
+
 
       // look for large tags that we don't know about
       default:
@@ -10311,4 +10329,3 @@ powerest_forward(lutPtr,outPtr,8,1,256,0,0,1,0,0);
 
 /******************************************************************************/
 /******************************************************************************/
-
