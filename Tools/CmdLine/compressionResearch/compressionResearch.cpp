@@ -132,7 +132,8 @@ FUTURE: most other large tags are proprietary
         "A3415375 E600D66C 79C25155 E50BDADB 8E7183A1 ED17CA67 8192AAD1 F2CCEFF4 617BC8EC 543A332B 81FBF582 DB9B5467 "
 
 
-TODO: Wavemint 3D
+
+TODO - other wavelets in 3D?
 TODO: output to file?
 TODO: compression ratios?   average, best, worst?
 TODO: statistics only mode?
@@ -296,8 +297,7 @@ static func_predictor up3D_forward;
 static func_predictor up3D_reverse;
 static func_predictor down3D_forward;
 static func_predictor down3D_reverse;
-// x, y, z operations
-static func_predictor prevUpBelow_forward;
+static func_predictor prevUpBelow_forward;  // x, y, z operation
 static func_predictor prevUpBelow_reverse;
 static func_predictor prevUpAbove_forward;
 static func_predictor prevUpAbove_reverse;
@@ -305,8 +305,6 @@ static func_predictor prevDownBelow_forward;
 static func_predictor prevDownBelow_reverse;
 static func_predictor prevDownAbove_forward;
 static func_predictor prevDownAbove_reverse;
-
-// in progress
 static func_predictor nextUpBelow_forward;
 static func_predictor nextUpBelow_reverse;
 static func_predictor nextUpAbove_forward;
@@ -315,6 +313,8 @@ static func_predictor nextDownBelow_forward;
 static func_predictor nextDownBelow_reverse;
 static func_predictor nextDownAbove_forward;
 static func_predictor nextDownAbove_reverse;
+static func_predictor wavemint3D_forward;
+static func_predictor wavemint3D_reverse;
 
 
 // utilities
@@ -561,6 +561,7 @@ std::vector<predictor_desc> predictorList =
  { "Min3D", PREDICTOR_TYPE_3D, FLAG_NONE, min3D_forward, min3D_reverse },
  { "Max3D", PREDICTOR_TYPE_3D, FLAG_NONE, max3D_forward, max3D_reverse },
  { "Median3D", PREDICTOR_TYPE_3D, FLAG_NONE, median3D_forward, median3D_reverse },
+ { "Wavemint3D", PREDICTOR_TYPE_3D, FLAG_NONE, wavemint3D_forward, wavemint3D_reverse },
 
 // splits should only be used if depth > 8
  { "Prev3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<prev3D_forward>, unsplitwrap<prev3D_reverse> },
@@ -593,6 +594,8 @@ std::vector<predictor_desc> predictorList =
  { "Max3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<max3D_forward>, unsplitchannelswrap<max3D_reverse> },
  { "Median3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<median3D_forward>, unsplitwrap<median3D_reverse> },
  { "Median3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<median3D_forward>, unsplitchannelswrap<median3D_reverse> },
+ { "Wavemint3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<wavemint3D_forward>, unsplitwrap<wavemint3D_reverse> },
+ { "Wavemint3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<wavemint3D_forward>, unsplitchannelswrap<wavemint3D_reverse> },
 
 };
 
@@ -8585,6 +8588,60 @@ void wavemint_2Dreverse( const uint8_t *input, uint8_t *output, int bitDepth, in
     uint8_t *outY = output + y*rowStep*bytes;
     wavemint_reverse(outY,outY,bitDepth,channels,size1,0,0,colStep,0,0);
   }   // end y loop for rows
+}
+
+/******************************************************************************/
+
+static
+void wavemint3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  size_t bytes = bitDepth / 8;
+  
+  // apply 2D operation to each plane
+  for (size_t z = 0; z < size3; ++z) {
+    const uint8_t *inZ = input + z*planeStep*bytes;
+    uint8_t *outZ = output + z*planeStep*bytes;
+    wavemint_2Dforward(inZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+  } // end z loop`
+  
+  // apply Z pass to each pixel
+  for (size_t y = 0; y < size2; ++y) {
+    uint8_t *outY = output + y*rowStep*bytes;
+    for (size_t x = 0; x < size1*channels; ++x) {
+      uint8_t *outX = outY + x*bytes;
+      wavemint_forward(outX,outX,bitDepth,1,size3,0,0,planeStep,0,0);
+    } // end x loop
+  } // end y loop
+
+}
+
+/******************************************************************************/
+
+static
+void wavemint3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  size_t bytes = bitDepth / 8;
+  
+  // apply Z pass to each pixel
+  for (size_t y = 0; y < size2; ++y) {
+    const uint8_t *inY = input + y*rowStep*bytes;
+    uint8_t *outY = output + y*rowStep*bytes;
+    for (size_t x = 0; x < size1*channels; ++x) {
+      const uint8_t *inX = inY + x*bytes;
+      uint8_t *outX = outY + x*bytes;
+      wavemint_reverse(inX,outX,bitDepth,1,size3,0,0,planeStep,0,0);
+    } // end x loop
+  } // end y loop
+
+  // apply 2D operation to each plane
+  for (size_t z = 0; z < size3; ++z) {
+    uint8_t *outZ = output + z*planeStep*bytes;
+    wavemint_2Dreverse(outZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+  } // end z loop`
 }
 
 /******************************************************************************/
