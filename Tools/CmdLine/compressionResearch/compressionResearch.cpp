@@ -315,6 +315,8 @@ static func_predictor nextDownAbove_forward;
 static func_predictor nextDownAbove_reverse;
 static func_predictor wavemint3D_forward;
 static func_predictor wavemint3D_reverse;
+static func_predictor waveavg3D_forward;
+static func_predictor waveavg3D_reverse;
 
 
 // utilities
@@ -562,6 +564,7 @@ std::vector<predictor_desc> predictorList =
  { "Max3D", PREDICTOR_TYPE_3D, FLAG_NONE, max3D_forward, max3D_reverse },
  { "Median3D", PREDICTOR_TYPE_3D, FLAG_NONE, median3D_forward, median3D_reverse },
  { "Wavemint3D", PREDICTOR_TYPE_3D, FLAG_NONE, wavemint3D_forward, wavemint3D_reverse },
+ { "Waveavg3D", PREDICTOR_TYPE_3D, FLAG_NONE, waveavg3D_forward, waveavg3D_reverse },
 
 // splits should only be used if depth > 8
  { "Prev3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<prev3D_forward>, unsplitwrap<prev3D_reverse> },
@@ -596,6 +599,8 @@ std::vector<predictor_desc> predictorList =
  { "Median3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<median3D_forward>, unsplitchannelswrap<median3D_reverse> },
  { "Wavemint3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<wavemint3D_forward>, unsplitwrap<wavemint3D_reverse> },
  { "Wavemint3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<wavemint3D_forward>, unsplitchannelswrap<wavemint3D_reverse> },
+ { "Waveavg3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<waveavg3D_forward>, unsplitwrap<waveavg3D_reverse> },
+ { "Waveavg3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<waveavg3D_forward>, unsplitchannelswrap<waveavg3D_reverse> },
 
 };
 
@@ -8842,12 +8847,6 @@ void waveavg_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, int
     waveavg_forward(inY,outY,bitDepth,channels,size1,0,0,colStep,0,0);
   }   // end y loop for rows
 
-#if 0 && !defined(NDEBUG)
-// this looks as expected
-  if (size2 > 1)
-    dumpImage( output, bitDepth, channels, size1, size2, "wavemint2DHH" );
-#endif
-
   // apply to each column
   // alter size and channels, since they are already deinterleaved
   for (size_t x = 0; x < size1*channels; ++x) {
@@ -8855,14 +8854,6 @@ void waveavg_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, int
     uint8_t *outX = output + x*bytes;
     waveavg_forward(outX,outX,bitDepth,1,size2,0,0,rowStep,0,0);
   }   // end x loop for columns
-
-#if 0 && !defined(NDEBUG)
-// dump buffer at end and check that things look as expected
-// and this looks as expected
-  if (size2 > 1)
-    dumpImage( output, bitDepth, channels, size1, size2, "wavemint2D" );
-#endif
-
 }
 
 /******************************************************************************/
@@ -8889,6 +8880,61 @@ void waveavg_2Dreverse( const uint8_t *input, uint8_t *output, int bitDepth, int
   }   // end y loop for rows
 }
 
+/******************************************************************************/
+
+static
+void waveavg3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  size_t bytes = bitDepth / 8;
+  
+  // apply 2D operation to each plane
+  for (size_t z = 0; z < size3; ++z) {
+    const uint8_t *inZ = input + z*planeStep*bytes;
+    uint8_t *outZ = output + z*planeStep*bytes;
+    waveavg_2Dforward(inZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+  } // end z loop`
+  
+  // apply Z pass to each pixel
+  for (size_t y = 0; y < size2; ++y) {
+    uint8_t *outY = output + y*rowStep*bytes;
+    for (size_t x = 0; x < size1*channels; ++x) {
+      uint8_t *outX = outY + x*bytes;
+      waveavg_forward(outX,outX,bitDepth,1,size3,0,0,planeStep,0,0);
+    } // end x loop
+  } // end y loop
+
+}
+
+/******************************************************************************/
+
+static
+void waveavg3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+                size_t size1, size_t size2, size_t size3,
+                size_t colStep, size_t rowStep, size_t planeStep )
+{
+  size_t bytes = bitDepth / 8;
+  
+  // apply Z pass to each pixel
+  for (size_t y = 0; y < size2; ++y) {
+    const uint8_t *inY = input + y*rowStep*bytes;
+    uint8_t *outY = output + y*rowStep*bytes;
+    for (size_t x = 0; x < size1*channels; ++x) {
+      const uint8_t *inX = inY + x*bytes;
+      uint8_t *outX = outY + x*bytes;
+      waveavg_reverse(inX,outX,bitDepth,1,size3,0,0,planeStep,0,0);
+    } // end x loop
+  } // end y loop
+
+  // apply 2D operation to each plane
+  for (size_t z = 0; z < size3; ++z) {
+    uint8_t *outZ = output + z*planeStep*bytes;
+    waveavg_2Dreverse(outZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+  } // end z loop`
+}
+
+/******************************************************************************/
 /******************************************************************************/
 
 static
