@@ -74,6 +74,7 @@
 #include <memory>
 #include <algorithm>
 #include <vector>
+#include <array>
 #include <map>
 #include <set>
 #include "IccProfile.h"
@@ -87,13 +88,18 @@
 #endif
 
 /*
-NOTE
-Profiling: 96.6% in deflate
-            2.8% in all predictors
-            0.2% in Process1DLut
-            0.2% in FindTag/LoadTag
+NOTES
+
+Profiling: 95.8% in deflate
+            3.1% in all predictors
+            0.8% in Process1DLut
+            0.2% in FindTag/LoadTag/Read/fread
+            0.1% in memcmp
             inflate only used in unit tests, not in release build.
-Median3D is really slow, could special case.
+Median3D is really slow, could special case - new, delete, nth_element
+    now entirely nth_element
+Waveavg is slow because of temp allocations
+  wavelet53, wavemint same
 Could thread most of the predictors for CLUT.
 
 
@@ -126,6 +132,7 @@ FUTURE: most other large tags are proprietary
         "A3415375 E600D66C 79C25155 E50BDADB 8E7183A1 ED17CA67 8192AAD1 F2CCEFF4 617BC8EC 543A332B 81FBF582 DB9B5467 "
 
 
+TODO: Wavemint 3D
 TODO: output to file?
 TODO: compression ratios?   average, best, worst?
 TODO: statistics only mode?
@@ -335,7 +342,7 @@ void splitwrap(const uint8_t *input, uint8_t *output, int bitDepth, int channels
       size2 = size2 ? size2 : 1;
       size3 = size3 ? size3 : 1;
       size_t half = size1*size2*size3*channels;
-      std::vector<uint8_t> temp( 2*half );
+      std::vector<uint8_t> temp( 2*half+2 );    // suspicious use after free
       fun(input,&temp[0],16,channels,size1,size2,size3,colStep,rowStep,planeStep);
       bytesplit16( &temp[0], output, half );
     }
@@ -356,7 +363,7 @@ void unsplitwrap(const uint8_t *input, uint8_t *output, int bitDepth, int channe
       size2 = size2 ? size2 : 1;
       size3 = size3 ? size3 : 1;
       size_t half = size1*size2*size3*channels;
-      std::vector<uint8_t> temp( 2*half );
+      std::vector<uint8_t> temp( 2*half+2 );    // suspicious use after free
       byteunsplit16( input, &temp[0], half );
       fun(&temp[0],output,16,channels,size1,size2,size3,colStep,rowStep,planeStep);
     }
@@ -925,17 +932,19 @@ T median3( T x, T y, T z )
 
 /******************************************************************************/
 
+// takes a random access container type with 7 entries
 template <typename T>
-inline T median7( std::initializer_list<T> input ) {
-  std::vector<T> p( input );
+inline auto median7( T &input ) {
+// will static make it faster by removing allocations? Yep, it helps. 277ms -> 84ms
+// passing in the vector brings it to 85ms...
 
 // NOTE - LOL - Google AI got the sorting network completely wrong 19/20 tries
 //  and got the performance analysis wrong 20/20 tries.
 //  and the one that worked, was not minimal (it was a full sort)
 // NOTE - Claude got the minimal blind sorting network (13 compares) correct
 
-  std::nth_element(p.begin(), p.begin()+3, p.end());
-  return p[3];
+  std::nth_element(input.begin(), input.begin()+3, input.end());
+  return input[3];
 }
 
 /******************************************************************************/
@@ -6291,6 +6300,7 @@ void median3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
   if (bitDepth == 8) {
     // 2D first plane
     median3_forward( input, output, 8, channels, size1, size2, 0, colStep, rowStep, 0 );
+    std::vector<uint8_t> sorting(7);
 
     for (size_t z = 1; z < size3; ++z) {
       const uint8_t *inZ = input + z*planeStep;
@@ -6332,7 +6342,7 @@ void median3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
           uint8_t *outX = outY + x*colStep;
           
           for (int c = 0; c < channels; ++c) {
-            auto medVal = median7( { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c]  } );
+            auto medVal = median7( sorting = { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c] } );
             outX[c] = inX[c] - medVal;   // overflow/underflow is intentional
           }
         }  // end x loop
@@ -6343,6 +6353,7 @@ void median3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
   if (bitDepth == 16) {
     // 2D first plane
     median3_forward( input, output, 16, channels, size1, size2, 0, colStep, rowStep, 0 );
+    std::vector<uint16_t> sorting(7);
     
     uint16_t *input16 = (uint16_t*)input;
     uint16_t *output16 = (uint16_t*)output;
@@ -6387,7 +6398,7 @@ void median3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
           uint16_t *outX = outY + x*colStep;
           
           for (int c = 0; c < channels; ++c) {
-            auto medVal = median7( { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c]  } );
+            auto medVal = median7( sorting = {upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c] } );
             outX[c] = inX[c] - medVal;   // overflow/underflow is intentional
           }
         }  // end x loop
@@ -6407,6 +6418,7 @@ void median3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
   if (bitDepth == 8) {
     // first plane
     median3_reverse( input, output, 8, channels, size1, size2, 0, colStep, rowStep, 0 );
+    std::vector<uint8_t> sorting(7);
 
     for (size_t z = 1; z < size3; ++z) {
       const uint8_t *inZ = input + z*planeStep;
@@ -6449,7 +6461,7 @@ void median3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
           uint8_t *outX = outY + x*colStep;
           
           for (int c = 0; c < channels; ++c) {
-            auto medVal = median7( { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c]  } );
+            auto medVal = median7( sorting = { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c] } );
             outX[c] = inX[c] + medVal;   // overflow/underflow is intentional
           }
         }  // end x loop
@@ -6460,6 +6472,7 @@ void median3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
   if (bitDepth == 16) {
     // 2D first plane
     median3_reverse( input, output, 16, channels, size1, size2, 0, colStep, rowStep, 0 );
+    std::vector<uint16_t> sorting(7);
     
     uint16_t *input16 = (uint16_t*)input;
     uint16_t *output16 = (uint16_t*)output;
@@ -6504,7 +6517,7 @@ void median3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
           uint16_t *outX = outY + x*colStep;
           
           for (int c = 0; c < channels; ++c) {
-            auto medVal = median7( { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c]  } );
+            auto medVal = median7( sorting = { upX[c], upXP[c], prevX[c], belowX[c], belowPrevX[c], belowUpX[c], belowUpPrevX[c] } );
             outX[c] = inX[c] + medVal;   // overflow/underflow is intentional
           }
         }  // end x loop
@@ -8001,7 +8014,8 @@ template<typename T, typename F>
 void wave_reverse_mid( T* x, size_t n, F func, size_t minimum = kWaveletMinimumSize ) {
 
   // calc transform sizes we need to reverse
-  std::vector<size_t> sizes;
+  static std::vector<size_t> sizes;
+  sizes.clear();
   for (size_t k = n; k >= minimum; k /= 2)
     sizes.push_back(k);
 
@@ -8678,7 +8692,8 @@ void waveavg_forward( const uint8_t *input, uint8_t *output, int bitDepth, int c
   // copy input to temp
   size_t bytes = bitDepth / 8;
   size_t byteCount = size1*channels*bytes;
-  std::vector<uint8_t> temp( byteCount );
+  static std::vector<uint8_t> temp;  // really should be passed in somehow - otherwise this isn't threadable
+  temp.resize( byteCount );
   uint8_t *tempPtr = &temp[0];
 
   if (bitDepth == 8) {
@@ -8690,12 +8705,8 @@ void waveavg_forward( const uint8_t *input, uint8_t *output, int bitDepth, int c
       wave_forward_mid<uint8_t>(tempPtr+c*size1,size1, waveavg_forward_inner<uint8_t>, 3);
     }
     
-//    if (colStep == channels)
-//    std::reverse( tempPtr, tempPtr+size1*channels );
-    
     // copy from row temp to output
     stepCopy( tempPtr, output, channels, size1, channels, colStep );
-//    interleaveChannels( tempPtr, output, channels, size1, colStep );
   }
 
   if (bitDepth == 16) {
@@ -8711,12 +8722,8 @@ void waveavg_forward( const uint8_t *input, uint8_t *output, int bitDepth, int c
       wave_forward_mid<uint16_t>(temp16+c*size1,size1, waveavg_forward_inner<uint16_t>, 3);
     }
     
-//    if (colStep == channels)
-//    std::reverse( temp16, temp16+size1*channels );
-    
     // copy from row temp to output
     stepCopy( temp16, output16, channels, size1, channels, colStep );
-//    interleaveChannels( temp16, output16, channels, size1, colStep );
   }
 }
 
@@ -8730,15 +8737,12 @@ void waveavg_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int c
   // copy input to temp
   size_t bytes = bitDepth / 8;
   size_t byteCount = size1*channels*bytes;
-  std::vector<uint8_t> temp( byteCount );
+  static std::vector<uint8_t> temp;  // really should be passed in somehow - otherwise this isn't threadable
+  temp.resize( byteCount );
   uint8_t *tempPtr = &temp[0];
 
   if (bitDepth == 8) {
     stepCopy( input, tempPtr, channels, size1, colStep, channels );
-//    deinterleaveChannels(input, tempPtr, channels, size1, colStep );
-    
-//    if (colStep == channels)
-//    std::reverse( tempPtr, tempPtr+size1*channels );
     
     // reverse transform each channel
     for (int c = 0; c < channels; ++c) {
@@ -8754,10 +8758,6 @@ void waveavg_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int c
     uint16_t *temp16 = (uint16_t*)tempPtr;
     uint16_t *output16 = (uint16_t*)output;
     stepCopy( input16, temp16, channels, size1, colStep, channels );
-//    deinterleaveChannels(input16, temp16, channels, size1, colStep );
-    
-//    if (colStep == channels)
-//    std::reverse( temp16, temp16+size1*channels );
     
     // reverse transform each channel
     for (int c = 0; c < channels; ++c) {
@@ -9885,13 +9885,14 @@ void unitTestMedians(void)
      }
   }
   
+  std::vector<uint16_t> sorting(7);
   for (int i = 0; i < 20; ++i) {
     const int kMaxMedianCount = 7;
     std::vector<uint16_t> values(kMaxMedianCount);
     for (int k = 0; k < kMaxMedianCount; ++k)
       values[k] = random();
     
-     auto result = median7( {values[0],values[1],values[2],values[3],values[4],values[5],values[6]} );
+     auto result = median7( sorting={values[0],values[1],values[2],values[3],values[4],values[5],values[6]} );
      auto verifyMedian = bruteForceMedian( {values[0],values[1],values[2],values[3],values[4],values[5],values[6]} );
     
      if (result != verifyMedian) {
@@ -10222,9 +10223,11 @@ int main(int argc, char* argv[])
   unitTestZlib();
   unitTestTextPredictors();
 #if 0
+  // these are SLOW, only test when needed
   unitTestWavelets();
   unitTestPredictors();
 #endif
+
 
 #if 0
 // DEBUGGING
