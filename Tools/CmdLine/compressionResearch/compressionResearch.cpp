@@ -189,7 +189,7 @@ bool gTestOther = true;
 enum predictor_type {
     PREDICTOR_TYPE_NULL = 0,
     PREDICTOR_TYPE_1D = 1,
-    PREDICTOR_TYPE_2D = 2,
+    PREDICTOR_TYPE2D_ = 2,
     PREDICTOR_TYPE_3D = 3,      // may be too much hassle for small benefit
 };
 
@@ -207,8 +207,8 @@ static func_predictor null_forward;
 static func_predictor null_reverse;
 static func_predictor prev_forward;
 static func_predictor prev_reverse;
-static func_predictor prev_forward2;
-static func_predictor prev_reverse2;
+static func_predictor prev2_forward;
+static func_predictor prev2_reverse;
 static func_predictor next_forward;
 static func_predictor next_reverse;
 static func_predictor bytesplitPrev_forward;
@@ -275,12 +275,12 @@ static func_predictor MinGrad_forward;
 static func_predictor MinGrad_reverse;
 static func_predictor bilinear_forward;
 static func_predictor bilinear_reverse;
-static func_predictor wavelet53_2Dforward;
-static func_predictor wavelet53_2Dreverse;
-static func_predictor wavemint_2Dforward;
-static func_predictor wavemint_2Dreverse;
-static func_predictor waveavg_2Dforward;
-static func_predictor waveavg_2Dreverse;
+static func_predictor wavelet532D_forward;
+static func_predictor wavelet532D_reverse;
+static func_predictor wavemint2D_forward;
+static func_predictor wavemint2D_reverse;
+static func_predictor waveavg2D_forward;
+static func_predictor waveavg2D_reverse;
 
 // 3D
 static func_predictor min3D_forward;
@@ -439,14 +439,14 @@ std::vector<predictor_desc> predictorList =
 #if 0 && !defined(NDEBUG)
 // these test the outer loops of the predictors
  { "None1", PREDICTOR_TYPE_1D, FLAG_NONE, null_forward, null_reverse },
- { "None2", PREDICTOR_TYPE_2D, FLAG_NONE, null_forward, null_reverse },
+ { "None2", PREDICTOR_TYPE2D_, FLAG_NONE, null_forward, null_reverse },
  { "None3", PREDICTOR_TYPE_3D, FLAG_NONE, null_forward, null_reverse },
 #endif
  { "Identity", PREDICTOR_TYPE_1D, FLAG_1D_ONLY, identity_forward, identity_reverse },
  { "GamutBinary", PREDICTOR_TYPE_1D, FLAG_GAMUT_ONLY, gamutbin_forward, gamutbin_reverse },
  { "GamutBinaryXOR", PREDICTOR_TYPE_1D, FLAG_GAMUT_ONLY, gamutbinxor_forward, gamutbinxor_reverse },
  { "Previous", PREDICTOR_TYPE_1D, FLAG_NONE, prev_forward, prev_reverse },
- { "Previous2", PREDICTOR_TYPE_1D, FLAG_NONE, prev_forward2, prev_reverse2 },
+ { "Previous2", PREDICTOR_TYPE_1D, FLAG_NONE, prev2_forward, prev2_reverse },
  { "Next", PREDICTOR_TYPE_1D, FLAG_NONE, next_forward, next_reverse },
  { "Linear", PREDICTOR_TYPE_1D, FLAG_NONE, linear_forward, linear_reverse },
  { "Linear2", PREDICTOR_TYPE_1D, FLAG_NONE, linear2_forward, linear2_reverse },
@@ -459,7 +459,7 @@ std::vector<predictor_desc> predictorList =
  { "Wavemint", PREDICTOR_TYPE_1D, FLAG_NONE, wavemint_forward, wavemint_reverse },
  { "Waveavg", PREDICTOR_TYPE_1D, FLAG_NONE, waveavg_forward, waveavg_reverse },
 
-
+#if 0
 // splits should only be used if depth > 8
  { "IdentitySplit", PREDICTOR_TYPE_1D, FLAG_1D_ONLY, splitwrap<identity_forward>, unsplitwrap<identity_reverse> },
  { "GamutBinarySplit", PREDICTOR_TYPE_1D, FLAG_GAMUT_ONLY, splitwrap<gamutbin_forward>, unsplitwrap<gamutbin_reverse> },
@@ -468,8 +468,8 @@ std::vector<predictor_desc> predictorList =
  { "SplitPrevChan", PREDICTOR_TYPE_1D, FLAG_NONE, bytesplitChanPrev_forward, bytesplitChanPrev_reverse },
  { "PrevSplit", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<prev_forward>, unsplitwrap<prev_reverse> },
  { "PrevSplitChan", PREDICTOR_TYPE_1D, FLAG_NONE, splitchannelswrap<prev_forward>, unsplitchannelswrap<prev_reverse> },
- { "Prev2Split", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<prev_forward2>, unsplitwrap<prev_reverse2> },
- { "Prev2SplitChan", PREDICTOR_TYPE_1D, FLAG_NONE, splitchannelswrap<prev_forward2>, unsplitchannelswrap<prev_reverse2> },
+ { "Prev2Split", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<prev2_forward>, unsplitwrap<prev2_reverse> },
+ { "Prev2SplitChan", PREDICTOR_TYPE_1D, FLAG_NONE, splitchannelswrap<prev2_forward>, unsplitchannelswrap<prev2_reverse> },
  { "NextSplit", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<next_forward>, unsplitwrap<next_reverse> },
  { "NextSplitChan", PREDICTOR_TYPE_1D, FLAG_NONE, splitchannelswrap<next_forward>, unsplitchannelswrap<next_reverse> },
  // wavelets reorder channels internally
@@ -490,63 +490,63 @@ std::vector<predictor_desc> predictorList =
  { "PowerEstSplit", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<powerest_forward>, unsplitwrap<powerest_reverse> },
  { "PowerEstSplitChan", PREDICTOR_TYPE_1D, FLAG_NONE, splitwrap<powerest_forward>, unsplitwrap<powerest_reverse> },
  
- { "Previous2D", PREDICTOR_TYPE_2D, FLAG_NONE, prev2D_forward, prev2D_reverse },
- { "Next2D", PREDICTOR_TYPE_2D, FLAG_NONE, next2D_forward, next2D_reverse },
- { "Up", PREDICTOR_TYPE_2D, FLAG_NONE, up_forward, up_reverse },
- { "Down", PREDICTOR_TYPE_2D, FLAG_NONE, down_forward, down_reverse },
- { "PreviousUp", PREDICTOR_TYPE_2D, FLAG_NONE, prevUp_forward, prevUp_reverse },
- { "PreviousDown", PREDICTOR_TYPE_2D, FLAG_NONE, prevDown_forward, prevDown_reverse },
- { "PreviousUp", PREDICTOR_TYPE_2D, FLAG_NONE, nextUp_forward, nextUp_reverse },
- { "PreviousDown", PREDICTOR_TYPE_2D, FLAG_NONE, nextDown_forward, nextDown_reverse },
- { "Min", PREDICTOR_TYPE_2D, FLAG_NONE, min_forward, min_reverse },
- { "Max", PREDICTOR_TYPE_2D, FLAG_NONE, max_forward, max_reverse },
- { "AvgUpLeft", PREDICTOR_TYPE_2D, FLAG_NONE, avgUpLeft_forward, avgUpLeft_reverse },
- { "Median", PREDICTOR_TYPE_2D, FLAG_NONE, median3_forward, median3_reverse },
- { "MED", PREDICTOR_TYPE_2D, FLAG_NONE, MED_forward, MED_reverse },
- { "Paeth", PREDICTOR_TYPE_2D, FLAG_NONE, Paeth_forward, Paeth_reverse },
- { "MinGrad", PREDICTOR_TYPE_2D, FLAG_NONE, MinGrad_forward, MinGrad_reverse },
- { "Bilinear", PREDICTOR_TYPE_2D, FLAG_NONE, bilinear_forward, bilinear_reverse },
- { "Wavelet53_2D", PREDICTOR_TYPE_2D, FLAG_NONE, wavelet53_2Dforward, wavelet53_2Dreverse },
- { "Wavemint_2D", PREDICTOR_TYPE_2D, FLAG_NONE, wavemint_2Dforward, wavemint_2Dreverse },
- { "Waveavg_2D", PREDICTOR_TYPE_2D, FLAG_NONE, waveavg_2Dforward, waveavg_2Dreverse },
+ { "Previous2D", PREDICTOR_TYPE2D_, FLAG_NONE, prev2D_forward, prev2D_reverse },
+ { "Next2D", PREDICTOR_TYPE2D_, FLAG_NONE, next2D_forward, next2D_reverse },
+ { "Up", PREDICTOR_TYPE2D_, FLAG_NONE, up_forward, up_reverse },
+ { "Down", PREDICTOR_TYPE2D_, FLAG_NONE, down_forward, down_reverse },
+ { "PreviousUp", PREDICTOR_TYPE2D_, FLAG_NONE, prevUp_forward, prevUp_reverse },
+ { "PreviousDown", PREDICTOR_TYPE2D_, FLAG_NONE, prevDown_forward, prevDown_reverse },
+ { "PreviousUp", PREDICTOR_TYPE2D_, FLAG_NONE, nextUp_forward, nextUp_reverse },
+ { "PreviousDown", PREDICTOR_TYPE2D_, FLAG_NONE, nextDown_forward, nextDown_reverse },
+ { "Min", PREDICTOR_TYPE2D_, FLAG_NONE, min_forward, min_reverse },
+ { "Max", PREDICTOR_TYPE2D_, FLAG_NONE, max_forward, max_reverse },
+ { "AvgUpLeft", PREDICTOR_TYPE2D_, FLAG_NONE, avgUpLeft_forward, avgUpLeft_reverse },
+ { "Median", PREDICTOR_TYPE2D_, FLAG_NONE, median3_forward, median3_reverse },
+ { "MED", PREDICTOR_TYPE2D_, FLAG_NONE, MED_forward, MED_reverse },
+ { "Paeth", PREDICTOR_TYPE2D_, FLAG_NONE, Paeth_forward, Paeth_reverse },
+ { "MinGrad", PREDICTOR_TYPE2D_, FLAG_NONE, MinGrad_forward, MinGrad_reverse },
+ { "Bilinear", PREDICTOR_TYPE2D_, FLAG_NONE, bilinear_forward, bilinear_reverse },
+ { "Wavelet532D", PREDICTOR_TYPE2D_, FLAG_NONE, wavelet532D_forward, wavelet532D_reverse },
+ { "Wavemint2D", PREDICTOR_TYPE2D_, FLAG_NONE, wavemint2D_forward, wavemint2D_reverse },
+ { "Waveavg2D", PREDICTOR_TYPE2D_, FLAG_NONE, waveavg2D_forward, waveavg2D_reverse },
 
 // splits should only be used if depth > 8
- { "Prev2DSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<prev2D_forward>, unsplitwrap<prev2D_reverse> },
- { "Prev2DSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<prev2D_forward>, unsplitchannelswrap<prev2D_reverse> },
- { "Next2DSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<next2D_forward>, unsplitwrap<next2D_reverse> },
- { "Next2DSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<next2D_forward>, unsplitchannelswrap<next2D_reverse> },
- { "UpSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<up_forward>, unsplitwrap<up_reverse> },
- { "UpSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<up_forward>, unsplitchannelswrap<up_reverse> },
- { "DownSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<down_forward>, unsplitwrap<down_reverse> },
- { "DownSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<down_forward>, unsplitchannelswrap<down_reverse> },
- { "PrevUpSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<prevUp_forward>, unsplitwrap<prevUp_reverse> },
- { "PrevUpSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<prevUp_forward>, unsplitchannelswrap<prevUp_reverse> },
- { "PrevDownSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<prevDown_forward>, unsplitwrap<prevDown_reverse> },
- { "PrevDownSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<prevDown_forward>, unsplitchannelswrap<prevDown_reverse> },
- { "NextUpSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<nextUp_forward>, unsplitwrap<nextUp_reverse> },
- { "NextUpSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<nextUp_forward>, unsplitchannelswrap<nextUp_reverse> },
- { "NextDownSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<nextDown_forward>, unsplitwrap<nextDown_reverse> },
- { "NextDownSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<nextDown_forward>, unsplitchannelswrap<nextDown_reverse> },
+ { "Prev2DSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<prev2D_forward>, unsplitwrap<prev2D_reverse> },
+ { "Prev2DSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<prev2D_forward>, unsplitchannelswrap<prev2D_reverse> },
+ { "Next2DSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<next2D_forward>, unsplitwrap<next2D_reverse> },
+ { "Next2DSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<next2D_forward>, unsplitchannelswrap<next2D_reverse> },
+ { "UpSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<up_forward>, unsplitwrap<up_reverse> },
+ { "UpSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<up_forward>, unsplitchannelswrap<up_reverse> },
+ { "DownSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<down_forward>, unsplitwrap<down_reverse> },
+ { "DownSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<down_forward>, unsplitchannelswrap<down_reverse> },
+ { "PrevUpSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<prevUp_forward>, unsplitwrap<prevUp_reverse> },
+ { "PrevUpSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<prevUp_forward>, unsplitchannelswrap<prevUp_reverse> },
+ { "PrevDownSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<prevDown_forward>, unsplitwrap<prevDown_reverse> },
+ { "PrevDownSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<prevDown_forward>, unsplitchannelswrap<prevDown_reverse> },
+ { "NextUpSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<nextUp_forward>, unsplitwrap<nextUp_reverse> },
+ { "NextUpSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<nextUp_forward>, unsplitchannelswrap<nextUp_reverse> },
+ { "NextDownSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<nextDown_forward>, unsplitwrap<nextDown_reverse> },
+ { "NextDownSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<nextDown_forward>, unsplitchannelswrap<nextDown_reverse> },
  
- { "MinSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<min_forward>, unsplitwrap<min_reverse> },
- { "MinSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<min_forward>, unsplitchannelswrap<min_reverse> },
- { "MaxSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<max_forward>, unsplitwrap<max_reverse> },
- { "MaxSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<max_forward>, unsplitchannelswrap<max_reverse> },
- { "AvgUpLeftSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<avgUpLeft_forward>, unsplitwrap<avgUpLeft_reverse> },
- { "AvgUpLeftSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<avgUpLeft_forward>, unsplitchannelswrap<avgUpLeft_reverse> },
- { "MedianSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<median3_forward>, unsplitwrap<median3_reverse> },
- { "MedianSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<median3_forward>, unsplitchannelswrap<median3_reverse> },
- { "MEDSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<MED_forward>, unsplitwrap<MED_reverse> },
- { "MEDSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<MED_forward>, unsplitchannelswrap<MED_reverse> },
- { "PaethSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<Paeth_forward>, unsplitwrap<Paeth_reverse> },
- { "PaethSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<Paeth_forward>, unsplitchannelswrap<Paeth_reverse> },
- { "MinGradSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<MinGrad_forward>, unsplitwrap<MinGrad_reverse> },
- { "MinGradSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<MinGrad_forward>, unsplitchannelswrap<MinGrad_reverse> },
- { "BilinearSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<bilinear_forward>, unsplitwrap<bilinear_reverse> },
- { "BilinearSplitChan", PREDICTOR_TYPE_2D, FLAG_NONE, splitchannelswrap<bilinear_forward>, unsplitchannelswrap<bilinear_reverse> },
- { "Wavelet53_2DSplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<wavelet53_2Dforward>, unsplitwrap<wavelet53_2Dreverse> },
- { "Wavemint_2Dplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<wavemint_2Dforward>, unsplitwrap<wavemint_2Dreverse> },
- { "Waveavg_2Dplit", PREDICTOR_TYPE_2D, FLAG_NONE, splitwrap<waveavg_2Dforward>, unsplitwrap<waveavg_2Dreverse> },
+ { "MinSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<min_forward>, unsplitwrap<min_reverse> },
+ { "MinSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<min_forward>, unsplitchannelswrap<min_reverse> },
+ { "MaxSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<max_forward>, unsplitwrap<max_reverse> },
+ { "MaxSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<max_forward>, unsplitchannelswrap<max_reverse> },
+ { "AvgUpLeftSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<avgUpLeft_forward>, unsplitwrap<avgUpLeft_reverse> },
+ { "AvgUpLeftSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<avgUpLeft_forward>, unsplitchannelswrap<avgUpLeft_reverse> },
+ { "MedianSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<median3_forward>, unsplitwrap<median3_reverse> },
+ { "MedianSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<median3_forward>, unsplitchannelswrap<median3_reverse> },
+ { "MEDSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<MED_forward>, unsplitwrap<MED_reverse> },
+ { "MEDSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<MED_forward>, unsplitchannelswrap<MED_reverse> },
+ { "PaethSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<Paeth_forward>, unsplitwrap<Paeth_reverse> },
+ { "PaethSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<Paeth_forward>, unsplitchannelswrap<Paeth_reverse> },
+ { "MinGradSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<MinGrad_forward>, unsplitwrap<MinGrad_reverse> },
+ { "MinGradSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<MinGrad_forward>, unsplitchannelswrap<MinGrad_reverse> },
+ { "BilinearSplit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<bilinear_forward>, unsplitwrap<bilinear_reverse> },
+ { "BilinearSplitChan", PREDICTOR_TYPE2D_, FLAG_NONE, splitchannelswrap<bilinear_forward>, unsplitchannelswrap<bilinear_reverse> },
+ { "Wavelet532D_Split", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<wavelet532D_forward>, unsplitwrap<wavelet532D_reverse> },
+ { "Wavemint2D_plit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<wavemint2D_forward>, unsplitwrap<wavemint2D_reverse> },
+ { "Waveavg2D_plit", PREDICTOR_TYPE2D_, FLAG_NONE, splitwrap<waveavg2D_forward>, unsplitwrap<waveavg2D_reverse> },
  
  { "Prev3D", PREDICTOR_TYPE_3D, FLAG_NONE, prev3D_forward, prev3D_reverse },
  { "Next3D", PREDICTOR_TYPE_3D, FLAG_NONE, next3D_forward, next3D_reverse },
@@ -601,6 +601,7 @@ std::vector<predictor_desc> predictorList =
  { "Wavemint3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<wavemint3D_forward>, unsplitchannelswrap<wavemint3D_reverse> },
  { "Waveavg3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<waveavg3D_forward>, unsplitwrap<waveavg3D_reverse> },
  { "Waveavg3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<waveavg3D_forward>, unsplitchannelswrap<waveavg3D_reverse> },
+#endif
 
 };
 
@@ -747,6 +748,89 @@ void LogAnError(FILE *stream, const char* format, ...)
   }
 
 }
+
+/******************************************************************************/
+/******************************************************************************/
+
+void byteSwap16( uint8_t *bytes, size_t count )
+{
+  for (size_t i = 0; i < count; ++i) {
+    uint8_t byte0 = bytes[ 2*i + 0 ];
+    uint8_t byte1 = bytes[ 2*i + 1 ];
+    bytes[ 2*i + 0 ] = byte1;
+    bytes[ 2*i + 1 ] = byte0;
+  }
+}
+
+/******************************************************************************/
+/******************************************************************************/
+
+#ifndef NDEBUG
+static size_t counter = 1;
+  
+// write image buffer as grayscale (to handle deinterleaved channel data)
+void dumpImage( uint8_t *x, int bitDepth, int channels, size_t width, size_t height,
+            const char *name )
+{
+  size_t bytes = bitDepth / 8;
+  size_t byteCount = width*height*channels*bytes;
+  char filename[256];
+
+  width *= channels;
+
+  snprintf(filename,256,"imageDump_%s%6zu.pgm", name, counter++);
+  FILE *out = fopen( filename, "wb" );
+
+  if (bytes == 1)
+		fprintf(out, "P5\n%zu %zu\n255\n", width, height );
+  else if (bytes == 2) {
+		fprintf(out, "P5\n%zu %zu\n65535\n", width, height );
+    // convert byte order!
+    byteSwap16( x, byteCount/2 );
+  }
+
+	fwrite( x, byteCount, 1, out );
+  fflush(out);
+  fclose(out);
+  
+  if (bytes == 2) {
+    // put byte order back
+    byteSwap16( x, byteCount/2 );
+  }
+}
+
+/******************************************************************************/
+
+// write image buffer as RGB
+void dumpImageRGB( uint8_t *x, int bitDepth, int channels, size_t width, size_t height,
+            const char *name )
+{
+  size_t bytes = bitDepth / 8;
+  size_t byteCount = width*height*channels*bytes;
+  char filename[256];
+
+  snprintf(filename,256,"imageDump_%s%6zu.ppm", name, counter++);
+  FILE *out = fopen( filename, "wb" );
+
+  if (bytes == 1)
+		fprintf(out, "P6\n%zu %zu\n255\n", width, height );
+  else if (bytes == 2) {
+		fprintf(out, "P6\n%zu %zu\n65535\n", width, height );
+    // convert byte order!
+    byteSwap16( x, byteCount/2 );
+  }
+
+	fwrite( x, byteCount, 1, out );
+  fflush(out);
+  fclose(out);
+  
+  if (bytes == 2) {
+    // put byte order back
+    byteSwap16( x, byteCount/2 );
+  }
+  
+}
+#endif
 
 /******************************************************************************/
 /******************************************************************************/
@@ -1138,7 +1222,7 @@ void applyOnePredictor( const predictor_desc &pred, const uint8_t *input, uint8_
       apply1DPredictor( pred, input, output, dimArray, nDimensions, bitDepth, channels, pixelCount, reverse );
       break;
 
-    case PREDICTOR_TYPE_2D:
+    case PREDICTOR_TYPE2D_:
       apply2DPredictor( pred, input, output, dimArray, nDimensions, bitDepth, channels, pixelCount, reverse );
       break;
 
@@ -1553,23 +1637,27 @@ void bytesplitChanPrev_reverse( const uint8_t *input, uint8_t *output, int bitDe
 // previous values, then the residue
 // can help for some curves, can hurt by introducing negatives
 static
-void prev_forward2( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void prev2_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t /*size2*/, size_t /*size3*/,
-                size_t /*colStep*/, size_t /*rowStep*/, size_t /*planeStep*/ )
+                size_t colStep, size_t /*rowStep*/, size_t /*planeStep*/ )
 {
   //assert(colStep == channels);
 
   if (bitDepth == 8) {
     memcpy(output,input,size1*channels);
-    prev_forward_inplace(output,size1);
-    prev_forward_inplace(output+1,size1-1);
+    for (int c = 0; c < channels; ++c) {
+      prev_forward_inplace(output+c,size1,int(colStep));
+      prev_forward_inplace(output+colStep+c,size1-1,int(colStep));
+    }
   }
 
   if (bitDepth == 16) {
     memcpy(output,input,size1*channels*2);
     uint16_t *output16 = (uint16_t*)output;
-    prev_forward_inplace(output16,size1);
-    prev_forward_inplace(output16+1,size1-1);
+    for (int c = 0; c < channels; ++c) {
+      prev_forward_inplace(output16+c,size1,int(colStep));
+      prev_forward_inplace(output16+colStep+c,size1-1,int(colStep));
+    }
   }
 }
 
@@ -1577,23 +1665,27 @@ void prev_forward2( const uint8_t *input, uint8_t *output, int bitDepth, int cha
 
 // reverse previous residue, then values
 static
-void prev_reverse2( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void prev2_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t /*size2*/, size_t /*size3*/,
-                size_t /*colStep*/, size_t /*rowStep*/, size_t /*planeStep*/ )
+                size_t colStep, size_t /*rowStep*/, size_t /*planeStep*/ )
 {
   //assert(colStep == channels);
   
   if (bitDepth == 8) {
     memcpy(output,input,size1*channels);
-    prev_reverse_inplace(output+1,size1-1);
-    prev_reverse_inplace(output,size1);
+    for (int c = 0; c < channels; ++c) {
+      prev_reverse_inplace(output+colStep+c,size1-1,int(colStep));
+      prev_reverse_inplace(output+c,size1,int(colStep));
+    }
   }
 
   if (bitDepth == 16) {
     memcpy(output,input,size1*channels*2);
     uint16_t *output16 = (uint16_t*)output;
-    prev_reverse_inplace(output16+1,size1-1);
-    prev_reverse_inplace(output16,size1);
+    for (int c = 0; c < channels; ++c) {
+      prev_reverse_inplace(output16+colStep+c,size1-1,int(colStep));
+      prev_reverse_inplace(output16+c,size1,int(colStep));
+    }
   }
 }
 
@@ -6558,12 +6650,10 @@ void linear_forward( const uint8_t *input, uint8_t *output, int bitDepth, int ch
       output[(size1-1)*colStep+c] = input[(size1-1)*colStep+c];
     }
     for (size_t x = 1; x < (size1-1); ++x) {
-      const uint8_t *in = input + x*colStep;
-      uint8_t *out = output + x*colStep;
       for (int c = 0; c < channels; ++c) {
         // first + (last-first)*fraction
         uint8_t pred = (uint8_t) (output[c] + (((int)output[(size1-1)*colStep+c] - (int)output[c]) * x)/(size1-1));
-        out[c] = in[c] - pred;   // overflow/underflow is intentional
+        output[x*colStep+c] = input[x*colStep+c] - pred;   // overflow/underflow is intentional
       }
     }
   }
@@ -6580,7 +6670,7 @@ void linear_forward( const uint8_t *input, uint8_t *output, int bitDepth, int ch
     for (size_t x = 1; x < (size1-1); ++x) {
       for (int c = 0; c < channels; ++c) {
         // first + (last-first)*fraction
-        uint16_t pred = (uint16_t) (output16[c] + (((int)output16[(size1-1)*colStep+c] - (int)output16[c]) * x)/(size1-1));
+        uint16_t pred = (uint16_t) ((int)output16[c] + (((int)output16[(size1-1)*colStep+c] - (int)output16[c]) * x)/(size1-1));
         output16[x*colStep+c] = input16[x*colStep+c] - pred;   // overflow/underflow is intentional
       }
     }
@@ -6607,11 +6697,9 @@ void linear_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int ch
       output[(size1-1)*colStep+c] = input[(size1-1)*colStep+c];
     }
     for (size_t x = 1; x < (size1-1); ++x) {
-      const uint8_t *in = input + x*colStep;
-      uint8_t *out = output + x*colStep;
       for (int c = 0; c < channels; ++c) {
         uint8_t pred = (uint8_t) (output[c] + (((int)output[(size1-1)*colStep+c] - (int)output[c]) * x)/(size1-1));
-        out[c] = in[c] + pred;   // overflow/underflow is intentional
+        output[x*colStep+c] = input[x*colStep+c] + pred;   // overflow/underflow is intentional
       }
     }
   }
@@ -6628,7 +6716,7 @@ void linear_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int ch
     for (size_t x = 1; x < (size1-1); ++x) {
       for (int c = 0; c < channels; ++c) {
         // first + (last-first)*fraction
-        uint16_t pred = (uint16_t) (output16[c] + (((int)output16[(size1-1)*colStep+c] - (int)output16[c]) * x)/(size1-1));
+        uint16_t pred = (uint16_t) ((int)output16[c] + (((int)output16[(size1-1)*colStep+c] - (int)output16[c]) * x)/(size1-1));
         output16[x*colStep+c] = input16[x*colStep+c] + pred;   // overflow/underflow is intentional
       }
     }
@@ -8178,36 +8266,8 @@ void wavelet53_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int
 
 /******************************************************************************/
 
-#ifndef NDEBUG
-// write image buffer as grayscale (to handle deinterleaved channel data)
-void dumpImage( const uint8_t *x, int bitDepth, int channels, size_t width, size_t height,
-            const char *name )
-{
-  static size_t counter = 1;
-  size_t bytes = bitDepth / 8;
-  size_t byteCount = width*height*channels*bytes;
-  char filename[256];
-
-  width *= channels;
-
-  snprintf(filename,256,"imageDump_%s%6zu.pgm", name, counter++);
-  FILE *out = fopen( filename, "wb" );
-
-  if (bytes == 1)
-		fprintf(out, "P5\n%zu %zu\n255\n", width, height );
-  else if (bytes == 2)
-		fprintf(out, "P5\n%zu %zu\n65535\n", width, height );
-
-	fwrite( x, byteCount, 1, out );
-  fflush(out);
-  fclose(out);
-}
-#endif
-
-/******************************************************************************/
-
 static
-void wavelet53_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void wavelet532D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t size2, size_t /*size3*/,
                 size_t colStep, size_t rowStep, size_t /*planeStep*/ )
 {
@@ -8246,7 +8306,7 @@ void wavelet53_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, i
 /******************************************************************************/
 
 static
-void wavelet53_2Dreverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void wavelet532D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t size2, size_t /*size3*/,
                 size_t colStep, size_t rowStep, size_t /*planeStep*/ )
 {
@@ -8535,7 +8595,7 @@ void wavemint_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
 /******************************************************************************/
 
 static
-void wavemint_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void wavemint2D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t size2, size_t /*size3*/,
                 size_t colStep, size_t rowStep, size_t /*planeStep*/ )
 {
@@ -8574,7 +8634,7 @@ void wavemint_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, in
 /******************************************************************************/
 
 static
-void wavemint_2Dreverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void wavemint2D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t size2, size_t /*size3*/,
                 size_t colStep, size_t rowStep, size_t /*planeStep*/ )
 {
@@ -8608,7 +8668,7 @@ void wavemint3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, in
   for (size_t z = 0; z < size3; ++z) {
     const uint8_t *inZ = input + z*planeStep*bytes;
     uint8_t *outZ = output + z*planeStep*bytes;
-    wavemint_2Dforward(inZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+    wavemint2D_forward(inZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
   } // end z loop`
   
   // apply Z pass to each pixel
@@ -8645,7 +8705,7 @@ void wavemint3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, in
   // apply 2D operation to each plane
   for (size_t z = 0; z < size3; ++z) {
     uint8_t *outZ = output + z*planeStep*bytes;
-    wavemint_2Dreverse(outZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+    wavemint2D_reverse(outZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
   } // end z loop`
 }
 
@@ -8834,7 +8894,7 @@ void waveavg_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int c
 /******************************************************************************/
 
 static
-void waveavg_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void waveavg2D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t size2, size_t /*size3*/,
                 size_t colStep, size_t rowStep, size_t /*planeStep*/ )
 {
@@ -8859,7 +8919,7 @@ void waveavg_2Dforward( const uint8_t *input, uint8_t *output, int bitDepth, int
 /******************************************************************************/
 
 static
-void waveavg_2Dreverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
+void waveavg2D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int channels,
                 size_t size1, size_t size2, size_t /*size3*/,
                 size_t colStep, size_t rowStep, size_t /*planeStep*/ )
 {
@@ -8893,7 +8953,7 @@ void waveavg3D_forward( const uint8_t *input, uint8_t *output, int bitDepth, int
   for (size_t z = 0; z < size3; ++z) {
     const uint8_t *inZ = input + z*planeStep*bytes;
     uint8_t *outZ = output + z*planeStep*bytes;
-    waveavg_2Dforward(inZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+    waveavg2D_forward(inZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
   } // end z loop`
   
   // apply Z pass to each pixel
@@ -8930,7 +8990,7 @@ void waveavg3D_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int
   // apply 2D operation to each plane
   for (size_t z = 0; z < size3; ++z) {
     uint8_t *outZ = output + z*planeStep*bytes;
-    waveavg_2Dreverse(outZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
+    waveavg2D_reverse(outZ,outZ,bitDepth,channels,size1,size2,0,colStep,rowStep,0);
   } // end z loop`
 }
 
@@ -9395,6 +9455,7 @@ void testCLUT(CIccProfile */*pIcc*/, CIccCLUT *clut, const std::string &sigDesc,
     else
       input16[i] = ClipU16( value * 65535.0 );
   }
+
   
   // print name of the data object and base size
   printf("%s\t%zu", sigDesc.c_str(), byteSize );
@@ -9407,7 +9468,7 @@ void testCLUT(CIccProfile */*pIcc*/, CIccCLUT *clut, const std::string &sigDesc,
   for (; i < 16; ++i) {
     dimensionArray[i] = 0;
   }
-  
+
   size_t minSize = byteSize*2;
   predictor_desc minPred = predictorList[0];
 
@@ -9430,6 +9491,17 @@ void testCLUT(CIccProfile */*pIcc*/, CIccCLUT *clut, const std::string &sigDesc,
           LogAnError(stderr, "%s: ERROR - %s predictor %d bit reverse failed\n",
                       sigDesc.c_str(), pred.name, 8*bytes );
       }
+#endif
+
+#if 0
+// dump predicted data to file for examination
+    if (inputChannels == 4 && outputChannels == 3) {
+      // A2B* CMYK
+      std::string name = sigDesc + std::string(pred.name);
+      size_t width = dimensionArray[0] * dimensionArray[1];
+      size_t height = dimensionArray[2] * dimensionArray[3];
+      dumpImageRGB( output, 8*bytes, outputChannels, width, height, name.c_str() );
+    }
 #endif
 
       // allow extra room, just in case
@@ -10140,17 +10212,17 @@ void unitTestWavelets(void)
   auto wave531DIter = std::find_if(predictorList.begin(), predictorList.end(),
           [](const predictor_desc &pred) { return strcmp(pred.name,"Wavelet53") == 0; } );
   auto wave532DIter = std::find_if(predictorList.begin(), predictorList.end(),
-          [](const predictor_desc &pred) { return strcmp(pred.name,"Wavelet53_2D") == 0; } );
+          [](const predictor_desc &pred) { return strcmp(pred.name,"Wavelet532D") == 0; } );
   
   auto wavemint1DIter = std::find_if(predictorList.begin(), predictorList.end(),
           [](const predictor_desc &pred) { return strcmp(pred.name,"Wavemint") == 0; } );
   auto wavemint2DIter = std::find_if(predictorList.begin(), predictorList.end(),
-          [](const predictor_desc &pred) { return strcmp(pred.name,"Wavemint_2D") == 0; } );
+          [](const predictor_desc &pred) { return strcmp(pred.name,"Wavemint2D") == 0; } );
   
   auto waveavg1DIter = std::find_if(predictorList.begin(), predictorList.end(),
           [](const predictor_desc &pred) { return strcmp(pred.name,"Waveavg") == 0; } );
   auto waveavg2DIter = std::find_if(predictorList.begin(), predictorList.end(),
-          [](const predictor_desc &pred) { return strcmp(pred.name,"Waveavg_2D") == 0; } );
+          [](const predictor_desc &pred) { return strcmp(pred.name,"Waveavg2D") == 0; } );
   
   if (wave532DIter == predictorList.end()
     || wave532DIter == predictorList.end() ) {
