@@ -459,7 +459,6 @@ std::vector<predictor_desc> predictorList =
  { "Wavemint", PREDICTOR_TYPE_1D, FLAG_NONE, wavemint_forward, wavemint_reverse },
  { "Waveavg", PREDICTOR_TYPE_1D, FLAG_NONE, waveavg_forward, waveavg_reverse },
 
-#if 0
 // splits should only be used if depth > 8
  { "IdentitySplit", PREDICTOR_TYPE_1D, FLAG_1D_ONLY, splitwrap<identity_forward>, unsplitwrap<identity_reverse> },
  { "GamutBinarySplit", PREDICTOR_TYPE_1D, FLAG_GAMUT_ONLY, splitwrap<gamutbin_forward>, unsplitwrap<gamutbin_reverse> },
@@ -601,7 +600,6 @@ std::vector<predictor_desc> predictorList =
  { "Wavemint3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<wavemint3D_forward>, unsplitchannelswrap<wavemint3D_reverse> },
  { "Waveavg3DSplit", PREDICTOR_TYPE_3D, FLAG_NONE, splitwrap<waveavg3D_forward>, unsplitwrap<waveavg3D_reverse> },
  { "Waveavg3DSplitChan", PREDICTOR_TYPE_3D, FLAG_NONE, splitchannelswrap<waveavg3D_forward>, unsplitchannelswrap<waveavg3D_reverse> },
-#endif
 
 };
 
@@ -7571,7 +7569,7 @@ void powerest_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
-      if ( !std::isfinite(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
+      if ( !std::isfinite(powerEstimate) || powerEstimate < 0.05f || powerEstimate > 20.0f) {
         size_t totalBytes = size1*colStep;
         memcpy( output, input, totalBytes );
         return;
@@ -7620,7 +7618,7 @@ void powerest_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
-      if ( !std::isfinite(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
+      if ( !std::isfinite(powerEstimate) || powerEstimate < 0.05f || powerEstimate > 20.0f) {
         size_t totalBytes = size1*colStep*2;
         memcpy( output, input, totalBytes );
         return;
@@ -7686,7 +7684,7 @@ void powerest_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
-      if (std::isnan(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
+      if ( !std::isfinite(powerEstimate) || powerEstimate < 0.05f || powerEstimate > 20.0f) {
         size_t totalBytes = size1*colStep;
         memcpy( output, input, totalBytes );
         return;
@@ -7736,7 +7734,7 @@ void powerest_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
       float powerEstimate = logf( numerator/denom ) / logf(0.5);
       N[c] = powerEstimate;
       
-      if (std::isnan(powerEstimate) || powerEstimate < 0.1f || powerEstimate > 10.0f) {
+      if ( !std::isfinite(powerEstimate) || powerEstimate < 0.05f || powerEstimate > 20.0f) {
         size_t totalBytes = size1*colStep*2;
         memcpy( output, input, totalBytes );
         return;
