@@ -778,6 +778,10 @@ void dumpImage( uint8_t *x, int bitDepth, int channels, size_t width, size_t hei
 
   snprintf(filename,256,"imageDump_%s%6zu.pgm", name, counter++);
   FILE *out = fopen( filename, "wb" );
+  if (!out) {
+    LogAnError(stderr,"could not open %s\n", filename );
+    return;
+  }
 
   if (bytes == 1)
 		fprintf(out, "P5\n%zu %zu\n255\n", width, height );
@@ -809,6 +813,10 @@ void dumpImageRGB( uint8_t *x, int bitDepth, int channels, size_t width, size_t 
 
   snprintf(filename,256,"imageDump_%s%6zu.ppm", name, counter++);
   FILE *out = fopen( filename, "wb" );
+  if (!out) {
+    LogAnError(stderr,"could not open %s\n", filename );
+    return;
+  }
 
   if (bytes == 1)
 		fprintf(out, "P6\n%zu %zu\n255\n", width, height );
@@ -7925,7 +7933,7 @@ void identity_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
 // else call null and fail
 
   if (bitDepth == 8) {
-    if (channels == 1 && colStep == (size_t)channels) {
+    if (size1 >= 2 && channels == 1 && colStep == (size_t)channels) {
       if (isIdentity(input,size1)) {
         memset(output,0,size1);
         return;
@@ -7940,7 +7948,7 @@ void identity_forward( const uint8_t *input, uint8_t *output, int bitDepth, int 
   if (bitDepth == 16) {
     uint16_t *input16 = (uint16_t*)input;
     uint16_t *output16 = (uint16_t*)output;
-    if (channels == 1 && colStep == (size_t)channels) {
+    if (size1 >= 2 && channels == 1 && colStep == (size_t)channels) {
       if (isIdentity(input16,size1)) {
         memset(output16,0,size1*2);
         return;
@@ -7971,7 +7979,7 @@ void identity_reverse( const uint8_t *input, uint8_t *output, int bitDepth, int 
                 size_t colStep, size_t /*rowStep*/, size_t /*planeStep*/ )
 {
   uint8_t keyValue = input[0];
-  if ( channels != 1 || colStep != (size_t)channels
+  if ( size1 < 2 || channels != 1 || colStep != (size_t)channels
       || keyValue > 3 || !isRemainderZero(input,size1,bitDepth) ) {
 // this is BUGGY - a 2D or 3D table can have a row of full zeros!
 // we really should never apply this to 2D or 3D data!
@@ -9256,8 +9264,6 @@ void testText( uint8_t *data, const std::string &name,
   // iterate over all predictors
   for (const auto &pred : text_predictorList) {
     
-    size_t outBytes = steps;  // aka no compression
-    
     // apply forward predictor
     pred.forward( data, output, depth, length );
 
@@ -9277,7 +9283,7 @@ void testText( uint8_t *data, const std::string &name,
 
     // compress
     size_t inSize = steps;
-    outBytes = outSize;
+    size_t outBytes = outSize;
     if ( !deflateBuffer( output, compressed, inSize, outBytes, Z_BEST_COMPRESSION, Z_TEXT ) ) {
       LogAnError(stderr, "%s: ERROR - could not deflate %s\n", name.c_str(), description.c_str() );
     }
@@ -9493,6 +9499,7 @@ void testCLUT(CIccProfile */*pIcc*/, CIccCLUT *clut, const std::string &sigDesc,
 
 #if 0
 // dump predicted data to file for examination
+// NOTE - split and split chan are going to look funny unless you really understand what they do
     if (inputChannels == 4 && outputChannels == 3) {
       // A2B* CMYK
       std::string name = sigDesc + std::string(pred.name);
